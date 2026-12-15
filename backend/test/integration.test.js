@@ -628,7 +628,7 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
     // Small delay to exercise single-flight concurrency deduplication
     await new Promise((r) => setTimeout(r, 80));
 
-    if (mockMode === 'all_429' || (mockMode === 'primary_429' && modelName === 'gemini-2.5-flash')) {
+    if (mockMode === 'all_429' || (mockMode === 'primary_429' && modelName === 'gemini-3.5-flash')) {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
       res.end(JSON.stringify({
         error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for model ' + modelName },
@@ -683,8 +683,8 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
 
   process.env.GEMINI_API_KEY = 'test-secret-gemini-key';
   process.env.GEMINI_API_BASE_URL = `http://127.0.0.1:${mockPort}/v1beta/models`;
-  process.env.GEMINI_MODEL = 'gemini-2.5-flash';
-  process.env.GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+  process.env.GEMINI_MODEL = 'gemini-3.5-flash';
+  process.env.GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
   process.env.GEMINI_DAILY_USER_LIMIT = '10';
   resetSummaryRuntimeState();
 
@@ -768,8 +768,8 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
     });
     assert.equal(genKoFallbackModel.status, 200);
     assert.equal(genKoFallbackModel.json.fallback, false);
-    assert.equal(genKoFallbackModel.json.summary.model, 'gemini-2.5-flash-lite');
-    assert.deepEqual(modelsHit, ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+    assert.equal(genKoFallbackModel.json.summary.model, 'gemini-3.5-flash-lite');
+    assert.deepEqual(modelsHit, ['gemini-3.5-flash', 'gemini-3.5-flash-lite']);
 
     // 7. All models 429 -> opens Circuit Breaker + returns extractive fallback cleanly (never crashes!)
     mockMode = 'all_429';

@@ -49,10 +49,10 @@ export const env = {
     ).replace(/\/+$/, '');
   },
   get geminiModel() {
-    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    return process.env.GEMINI_MODEL || 'gemini-3.5-flash';
   },
   get geminiFallbackModel() {
-    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash-lite';
+    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
   },
   get geminiMaxInputChars() {
     return parseIntEnv(process.env.GEMINI_MAX_INPUT_CHARS, 60000);
@@ -67,7 +67,7 @@ export const env = {
     return parseIntEnv(process.env.GEMINI_DAILY_USER_TOKEN_BUDGET, 300000);
   },
   get geminiTimeoutMs() {
-    return parseIntEnv(process.env.GEMINI_TIMEOUT_MS, 45000);
+    return parseIntEnv(process.env.GEMINI_TIMEOUT_MS, 60000);
   },
   get faultInject() {
     return process.env.FAULT_INJECT || '';
