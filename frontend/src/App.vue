@@ -17,7 +17,7 @@ import PaperInspector from './components/PaperInspector.vue';
 import AddPaperModal from './components/AddPaperModal.vue';
 import PdfViewerModal from './components/PdfViewerModal.vue';
 
-const { lang, t, setLang, toggleLang } = useI18n();
+const { lang, t, formatApiError, setLang, toggleLang } = useI18n();
 
 // Theme state
 const theme = ref<'light' | 'dark'>((localStorage.getItem('researchhub_theme') as 'light' | 'dark') || 'light');
@@ -154,7 +154,7 @@ async function loadPapers() {
     papers.value = res.items;
     papersMeta.value = res.meta;
   } catch (err) {
-    if (err instanceof ApiError) notify('error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) notify('error', formatApiError(err.code, err.message));
   }
 }
 
@@ -163,7 +163,7 @@ async function loadHistory() {
     const res = await api.getReadingHistory(1, 50);
     readingHistory.value = res.items;
   } catch (err) {
-    if (err instanceof ApiError) notify('error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) notify('error', formatApiError(err.code, err.message));
   }
 }
 
@@ -172,7 +172,7 @@ async function openPaperDetail(paperId: number, includeDeleted = false) {
     const res = await api.getPaper(paperId, includeDeleted);
     selectedPaper.value = res.paper;
   } catch (err) {
-    if (err instanceof ApiError) notify('error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) notify('error', formatApiError(err.code, err.message));
   }
 }
 
@@ -335,7 +335,7 @@ async function saveCollection() {
     collectionModal.value.open = false;
     await refreshUserAndMeta();
   } catch (err) {
-    collectionModal.value.error = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Failed to save collection.';
+    collectionModal.value.error = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errCreateFailed');
   }
 }
 
@@ -349,7 +349,7 @@ async function deleteEditingCollection() {
     await refreshUserAndMeta();
     await loadPapers();
   } catch (err) {
-    collectionModal.value.error = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Delete failed.';
+    collectionModal.value.error = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errCreateFailed');
   }
 }
 
@@ -362,7 +362,7 @@ async function saveNewTag() {
     await refreshUserAndMeta();
     notify('success', t('msgTagCreated'));
   } catch (err) {
-    newTagModal.value.error = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Failed to create tag.';
+    newTagModal.value.error = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errCreateFailed');
   }
 }
 
@@ -381,7 +381,7 @@ async function openBulkExport(format: 'bibtex' | 'ris' = 'bibtex') {
     const res = await api.exportBulkCitations(selectedIds.value, format);
     bulkExportModal.value = { open: true, format, content: res.content };
   } catch (err) {
-    if (err instanceof ApiError) notify('error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) notify('error', formatApiError(err.code, err.message));
   }
 }
 

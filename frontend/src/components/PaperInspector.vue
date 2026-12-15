@@ -22,7 +22,7 @@ const emit = defineEmits<{
   notify: [type: 'success' | 'error' | 'warning', text: string];
 }>();
 
-const { t } = useI18n();
+const { t, formatApiError } = useI18n();
 const activeTab = ref<'overview' | 'reading' | 'notes' | 'relations' | 'versions' | 'citations'>('overview');
 
 const metaForm = ref({
@@ -194,9 +194,9 @@ async function saveMetadata() {
   } catch (err) {
     if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
       metaConflict.value = true;
-      emit('notify', 'warning', `[${err.code}] ${err.message}`);
+      emit('notify', 'warning', formatApiError(err.code, err.message));
     } else if (err instanceof ApiError) {
-      emit('notify', 'error', `[${err.code}] ${err.message}`);
+      emit('notify', 'error', formatApiError(err.code, err.message));
     }
   } finally {
     savingMeta.value = false;
@@ -225,7 +225,7 @@ async function saveReading() {
     emit('updated', { ...props.paper, reading: res.reading });
     emit('notify', 'success', t('msgReadingSaved'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -236,7 +236,7 @@ async function addToCollection() {
     addColId.value = '';
     await reloadPaper();
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -252,7 +252,7 @@ async function attachTag() {
     addTagName.value = '';
     await reloadPaper();
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -268,7 +268,7 @@ async function createNewNote() {
     selectNote(res.note);
     emit('notify', 'success', t('msgNoteCreated'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -284,9 +284,9 @@ async function saveNote() {
   } catch (err) {
     if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
       noteConflict.value = true;
-      emit('notify', 'warning', `[${err.code}] ${err.message}`);
+      emit('notify', 'warning', formatApiError(err.code, err.message));
     } else if (err instanceof ApiError) {
-      emit('notify', 'error', `[${err.code}] ${err.message}`);
+      emit('notify', 'error', formatApiError(err.code, err.message));
     }
   }
 }
@@ -320,7 +320,7 @@ async function addRelation() {
     relations.value = res.items;
     emit('notify', 'success', t('msgRelationAdded'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -342,7 +342,7 @@ async function uploadVersion() {
     emit('updated', res.paper);
     emit('notify', 'success', t('msgVersionUploaded'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   } finally {
     uploadingVersion.value = false;
   }
@@ -354,7 +354,7 @@ async function retryJob() {
     emit('updated', res.paper);
     emit('notify', 'success', t('msgRetryQueued'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -368,7 +368,7 @@ async function downloadCurrentPdf(versionId?: number) {
     a.click();
     URL.revokeObjectURL(url);
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 
@@ -384,7 +384,7 @@ async function restore() {
     emit('restored', res.paper);
     emit('notify', 'success', t('msgRestored'));
   } catch (err) {
-    if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
   }
 }
 

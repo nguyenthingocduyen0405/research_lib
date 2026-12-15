@@ -143,14 +143,14 @@ const messages: Record<Lang, Record<string, string>> = {
 
     // Notes tab
     noNotesYet: '작성된 연구 노트가 없습니다. "+ 새 연구 노트"를 눌러 구조화 노트를 시작하세요.',
-    noteProblem: '연구 문제 (Research Problem)',
-    noteMotivation: '연구 동기 (Motivation)',
-    noteMethod: '제안 방법 (Proposed Method)',
-    noteContributions: '핵심 기여 (Contributions)',
-    noteResults: '실험 결과 (Experimental Results)',
-    noteLimitations: '한계점 (Limitations)',
-    noteFutureWork: '향후 연구 (Future Work)',
-    noteIdeas: '연구 아이디어 (Research Ideas)',
+    noteProblem: '연구 문제',
+    noteMotivation: '연구 동기',
+    noteMethod: '제안 방법',
+    noteContributions: '핵심 기여',
+    noteResults: '실험 결과',
+    noteLimitations: '한계점',
+    noteFutureWork: '향후 연구',
+    noteIdeas: '연구 아이디어',
     noteMarkdownLabel: '마크다운 자유 노트',
     noteMarkdownPlaceholder: '마크다운 형식으로 상세 연구 노트를 작성하세요...',
 
@@ -160,11 +160,11 @@ const messages: Record<Lang, Record<string, string>> = {
     selectTargetPaper: '연결할 논문 선택...',
     relationReasonPlaceholder: '두 논문이 연관된 이유를 기록하세요...',
     linkPaperBtn: '연결 추가',
-    relRelated: '연관 (RELATED)',
-    relExtends: '확장 (EXTENDS)',
-    relCites: '인용 (CITES)',
-    relContradicts: '반박 (CONTRADICTS)',
-    relSurveys: '서베이 (SURVEYS)',
+    relRelated: '연관',
+    relExtends: '확장',
+    relCites: '인용',
+    relContradicts: '반박',
+    relSurveys: '서베이',
 
     // Versions tab
     noVersionsYet: '업로드된 PDF 버전이 없습니다. 아래에서 첫 PDF를 첨부하세요.',
@@ -209,6 +209,28 @@ const messages: Record<Lang, Record<string, string>> = {
     msgUploadedQueued: '논문 업로드가 완료되어 백그라운드 처리가 시작되었습니다.',
     msgImportedPaper: '논문 메타데이터를 가져왔습니다.',
     msgCreatedPaper: '새 논문을 등록했습니다.',
+
+    // Localized API error codes
+    err_VALIDATION: '입력값이 올바르지 않습니다. 필수 항목을 확인해 주세요.',
+    err_INVALID_PDF: '유효한 PDF 파일이 아닙니다. 손상되었거나 위장된 파일은 업로드할 수 없습니다.',
+    err_FILE_TOO_LARGE: '업로드 파일이 최대 허용 용량(50MB)을 초과했습니다.',
+    err_UNAUTHENTICATED: '로그인이 필요합니다.',
+    err_TOKEN_EXPIRED: '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.',
+    err_INVALID_CREDENTIALS: '이메일 또는 비밀번호가 올바르지 않습니다.',
+    err_FORBIDDEN: '이 자료에 접근하거나 수정할 권한이 없습니다.',
+    err_NOT_FOUND: '요청한 자료를 찾을 수 없습니다.',
+    err_DUPLICATE_EMAIL: '이미 가입된 이메일 주소입니다.',
+    err_DUPLICATE_PAPER: '이미 라이브러리에 동일한 논문(DOI, arXiv ID 또는 PDF)이 존재합니다.',
+    err_QUOTA_EXCEEDED: '사용자 저장 공간 쿼터를 초과하여 업로드할 수 없습니다.',
+    err_VERSION_CONFLICT: '다른 세션에서 먼저 수정되었습니다. 최신 버전을 불러온 뒤 다시 저장해 주세요.',
+    err_INVALID_STATE_TRANSITION: '현재 상태에서는 요청한 작업을 수행할 수 없습니다.',
+    err_COLLECTION_CYCLE: '자기 자신 또는 하위 컬렉션 아래로 이동할 수 없습니다.',
+    err_DUPLICATE_COLLECTION: '같은 위치에 동일한 이름의 컬렉션이 이미 존재합니다.',
+    err_DUPLICATE_TAG: '이미 동일한 이름의 태그가 존재합니다.',
+    err_DUPLICATE_RELATION: '이미 연결되어 있는 논문입니다.',
+    err_RATE_LIMITED: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+    err_EXTERNAL_LOOKUP_FAILED: '외부 학술 API(Crossref/arXiv) 조회에 실패했습니다. 수동으로 입력해 주세요.',
+    err_INTERNAL: '서버 내부 오류가 발생했습니다.',
   },
   en: {
     appTitle: 'ResearchHub',
@@ -408,11 +430,24 @@ const messages: Record<Lang, Record<string, string>> = {
 };
 
 export function useI18n() {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = currentLang.value;
+  }
   const t = (key: string): string => messages[currentLang.value][key] || key;
+  const formatApiError = (code: string, fallbackMessage: string): string => {
+    if (currentLang.value === 'ko') {
+      const localized = messages.ko[`err_${code}`];
+      if (localized) return `[${code}] ${localized}`;
+    }
+    return `[${code}] ${fallbackMessage}`;
+  };
   const setLang = (lang: Lang) => {
     currentLang.value = lang;
     localStorage.setItem('researchhub_lang', lang);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
   };
   const toggleLang = () => setLang(currentLang.value === 'ko' ? 'en' : 'ko');
-  return { lang: currentLang, t, setLang, toggleLang };
+  return { lang: currentLang, t, formatApiError, setLang, toggleLang };
 }

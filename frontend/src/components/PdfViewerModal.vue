@@ -18,7 +18,7 @@ const emit = defineEmits<{
   progressUpdated: [currentPage: number, totalPages: number];
 }>();
 
-const { t } = useI18n();
+const { t, formatApiError } = useI18n();
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const loading = ref(true);
 const errorMsg = ref('');
@@ -103,7 +103,7 @@ async function loadDocument() {
     scheduleSaveProgress(startPage);
   } catch (err) {
     loading.value = false;
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errRenderPdf');
+    errorMsg.value = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errRenderPdf');
   }
 }
 

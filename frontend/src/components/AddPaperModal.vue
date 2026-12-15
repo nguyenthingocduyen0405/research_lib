@@ -14,7 +14,7 @@ const emit = defineEmits<{
   added: [paper: Paper | null, message: string];
 }>();
 
-const { t } = useI18n();
+const { t, formatApiError } = useI18n();
 const activeTab = ref<'upload' | 'import' | 'manual'>(props.initialTab || 'upload');
 const selectedFiles = ref<File[]>([]);
 const collectionId = ref<string>('');
@@ -73,7 +73,7 @@ async function submitUpload() {
         : '';
     emit('added', first, `${t('msgUploadedQueued')}${failedNote}`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errUploadFailed');
+    errorMsg.value = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errUploadFailed');
   } finally {
     loading.value = false;
   }
@@ -94,7 +94,7 @@ async function submitImport() {
     const res = await api.importPaper(body);
     emit('added', res.paper, `${t('msgImportedPaper')} "${res.paper.title}"`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errImportFailed');
+    errorMsg.value = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errImportFailed');
   } finally {
     loading.value = false;
   }
@@ -122,7 +122,7 @@ async function submitManual() {
     });
     emit('added', res.paper, `${t('msgCreatedPaper')} "${res.paper.title}"`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errCreateFailed');
+    errorMsg.value = err instanceof ApiError ? formatApiError(err.code, err.message) : t('errCreateFailed');
   } finally {
     loading.value = false;
   }

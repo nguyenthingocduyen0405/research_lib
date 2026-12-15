@@ -8,7 +8,7 @@ const emit = defineEmits<{
   authenticated: [user: User];
 }>();
 
-const { lang, t, toggleLang } = useI18n();
+const { lang, t, formatApiError, toggleLang } = useI18n();
 const mode = ref<'login' | 'signup'>('login');
 const email = ref('');
 const password = ref('');
@@ -33,7 +33,7 @@ async function submit() {
     emit('authenticated', res.user);
   } catch (err) {
     if (err instanceof ApiError) {
-      errorMsg.value = `[${err.code}] ${err.message}`;
+      errorMsg.value = formatApiError(err.code, err.message);
     } else {
       errorMsg.value = t('networkError');
     }
