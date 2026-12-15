@@ -7,6 +7,7 @@ import {
   generateBibtex,
   generateRis,
   parsePositiveInt,
+  sanitizeFilename,
 } from '../src/utils/normalizers.js';
 import { assertProcessingTransition, assertReadingStatus } from '../src/utils/stateMachine.js';
 import { buildSamplePdfBuffer } from '../src/utils/samplePdf.js';
@@ -87,4 +88,10 @@ test('U5: PDF extractor safely extracts pages, text, and embedded metadata via p
   assert.deepEqual(res.extractedMeta.authors, ['Alice Kim', 'Bob Park']);
   assert.equal(parsePositiveInt('-5', 10), 10);
   assert.equal(parsePositiveInt('999', 10, { max: 50 }), 50);
+
+  // Recover UTF-8 Korean/Vietnamese filenames mangled as latin1 by Multer 1.x
+  const koMangled = Buffer.from('개인 연구 논문 보고서.pdf', 'utf8').toString('latin1');
+  assert.equal(sanitizeFilename(koMangled), '개인 연구 논문 보고서.pdf');
+  const viMangled = Buffer.from('Báo cáo nghiên cứu.pdf', 'utf8').toString('latin1');
+  assert.equal(sanitizeFilename(viMangled), 'Báo cáo nghiên cứu.pdf');
 });

@@ -97,9 +97,26 @@ export function parseAuthors(input) {
     .filter(Boolean);
 }
 
+export function decodeUploadedFilename(name) {
+  const raw = String(name || 'paper.pdf');
+  try {
+    // Multer 1.x decodes multipart filenames as latin1; recover original UTF-8 (Korean/Vietnamese/etc.)
+    const utf8 = Buffer.from(raw, 'latin1').toString('utf8');
+    if (utf8 && !utf8.includes('\uFFFD') && /[^\x00-\x7F]/.test(utf8)) {
+      return utf8;
+    }
+  } catch {
+    // fallback to raw
+  }
+  return raw;
+}
+
 export function sanitizeFilename(name) {
-  const base = String(name || 'paper.pdf')
-    .replace(/[^\w.\- ()\uAC00-\uD7A3]/g, '_')
+  const decoded = decodeUploadedFilename(name);
+  const base = decoded
+    .replace(/[/\\:*?"<>|\x00-\x1F]/g, '_')
+    .replace(/[^\p{L}\p{N}.\- ()_]/gu, '_')
+    .replace(/_+/g, '_')
     .trim();
   return base || 'paper.pdf';
 }
