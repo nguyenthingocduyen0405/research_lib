@@ -7,7 +7,7 @@ All automated tests were executed against **real PostgreSQL 16, Redis 7, and Min
 - Raw Playwright E2E output: [`docs/evidence/e2e-output.txt`](./evidence/e2e-output.txt)
 - Browser screenshots: [`docs/evidence/01-auth-login.png`](./evidence/01-auth-login.png) through [`10-swagger-api-docs.png`](./evidence/10-swagger-api-docs.png)
 
-## 1. Unit, Integration & Concurrency Tests (23 / 23 PASS)
+## 1. Unit, Integration & Concurrency Tests (26 / 26 PASS)
 
 Execution command:
 ```bash
@@ -22,7 +22,9 @@ npm test
 | **U2** | R1 | None | DOI URL/prefix variants, arXiv URL/version variants (`v1`, `v2`) | Normalized canonical identifiers | `10.1145/3600006.3613165`, `2309.06180`, `1706.03762` | **PASS** |
 | **U3** | R10 | None | Valid and invalid processing/reading state transitions | Valid transitions allowed; `UPLOADING->READY`, `METADATA_ONLY->READY` throw | All valid passed; all illegal rejected | **PASS** |
 | **U4** | Citations | Paper object with partial metadata | BibTeX and RIS export calls | Valid formatted BibTeX (`@inproceedings`) and RIS (`TY - JOUR`) without fake fields | Exact formatted entries generated | **PASS** |
-| **U5** | R4 / Worker | Generated 2-page sample PDF | `extractPdfContent(buffer)` via `pdfjs-dist` (`isEvalSupported: false`) | `pageCount=2`, extracted text, embedded title & authors | `pageCount=2`, text & metadata matched (79.7ms) | **PASS** |
+| **U5** | R4 / Worker | Generated 2-page sample PDF | `extractPdfContent(buffer)` via `pdfjs-dist` (`isEvalSupported: false`) | `pageCount=2`, extracted text, embedded title & authors | `pageCount=2`, text & metadata matched (74.3ms) | **PASS** |
+| **U6** | Metrics / CORE | None | `classifyVenueRank()` across CORE A*/A/B/C venues, preprints, and unknown names | Accurate `A*`/`A`/`B`/`C` ranks; preprints & unknowns return `null` (never fabricated) | All known venues matched; arXiv/unknown returned `null` | **PASS** |
+| **U7** | Metrics / ID | Sample PDF header text & titles | `extractIdentifiersFromText()` + `computeTitleSimilarity()` | Extracts canonical DOI & arXiv ID; blocks unrelated title matches | Extracted `10.1145/3600006.3613165` & `2309.06180`; false title score `< 0.3` | **PASS** |
 | **T1** | Auth | Clean DB, live PG/Redis/MinIO | `/api/health`, duplicate signup, bad password login, profile PATCH | `200 ok`, `409 DUPLICATE_EMAIL`, `401 INVALID_CREDENTIALS`, `200` updated | All responses matched exact status & error codes | **PASS** |
 | **T2** | R2 | Alice owns paper; Bob is USER; Admin is ADMIN | Unauthenticated GET; Bob GET/PATCH/DELETE/Note on Alice's paper; USER vs ADMIN on `/api/admin/overview` | `401 UNAUTHENTICATED`, `403 FORBIDDEN` for Bob & non-admin, `200` for Admin | Exact status & `FORBIDDEN` enforced on every route | **PASS** |
 | **T3** | R1 | Alice owns paper with DOI & arXiv ID | Alice re-adds same DOI / arXiv (`v3`); Bob adds same DOI / arXiv | Alice gets `409 DUPLICATE_PAPER`; Bob gets `201` | Alice blocked (`409`), Bob succeeded (`201`) | **PASS** |
@@ -33,6 +35,7 @@ npm test
 | **T8** | R8 | Collections `Root A -> Child B -> Grandchild C` | Reparent `A -> A` and `A -> C` | Both rejected with `409 COLLECTION_CYCLE` | Both rejected with `409 COLLECTION_CYCLE` | **PASS** |
 | **T9** | R9 / R3 | `READY` paper with body token `UniqueTrashSearchTerm999` | Soft-delete → search → trash list → restore → search → permanent delete | Excluded from search when deleted; restored cleanly; permanent delete deletes MinIO object & reclaims quota | Search=0 when trashed, restored=1, MinIO `HeadObject=false`, `used_bytes` returned to exact baseline | **PASS** |
 | **T10** | R10 | `READY` v1 paper | Call `/retry` on `READY`; upload v2 PDF; update reading progress; export citations; fetch dashboard | Retry rejected (`409 INVALID_STATE_TRANSITION`); v2 becomes `versionNumber=2` & `READY`; reading history & dashboard updated | All assertions passed (`versionNumber=2`, `progressPercent=100`, BibTeX/RIS valid) | **PASS** |
+| **T11** | Metrics / R2 / Resilience | Local mock OpenAlex server + live worker | Upload PDF with DOI in text → auto-enrich; manual `/enrich` (owner vs Bob R2); filter `venueRank=A*` & sort `citations_desc`/`impact_desc`; simulate OpenAlex `503` outage | Auto-enriches `citationCount`, `venueIf2yr`, `venueRank='A*'`; Bob gets `403`; filtering/sorting exact; `503` outage still reaches `READY` with `null` metrics | All assertions passed (`citationCount=420`, `venueIf2yr=9.45`, `venueRank='A*'`, Bob `403`, offline PDF `READY`) | **PASS** |
 | **C1** | R1 (Scen. #1) | Clean user library | Two simultaneous `POST /api/papers/upload` with identical PDF bytes (`Promise.all`) | Exactly one `201`, one `409 DUPLICATE_PAPER`, 1 DB row, quota charged once | Statuses `[201, 409]`, `DUPLICATE_PAPER`, `cnt=1`, exact quota | **PASS** |
 | **C2** | R3 (Scen. #2) | Quota set to `used + 1.5 * fileSize` | Two simultaneous uploads of distinct PDFs (`Promise.all`) | Serialized via `storage_quotas FOR UPDATE`: one `201`, one `409 QUOTA_EXCEEDED`, `used <= quota` | Statuses `[201, 409]`, `QUOTA_EXCEEDED`, `used <= quota` | **PASS** |
 | **C3** | R6 (Scen. #3) | Research note at `version=1` | Two simultaneous PATCH edits with `version=1` (`Promise.all`) | Exactly one `200 (v2)`, one `409 VERSION_CONFLICT` with `currentVersion=2` | Statuses `[200, 409]`, `VERSION_CONFLICT`, `currentVersion=2` | **PASS** |
@@ -61,7 +64,7 @@ Execution command: `node tools/run-e2e.mjs` (runs real Chrome against live Vite 
 | Test ID | Business Rule / Feature | Verified Flow | Evidence Screenshot | Status |
 |---|---|---|---|---|
 | **E2E-1** | Auth | Login with demo account and load workspace | `docs/evidence/01-auth-login.png` | **PASS** |
-| **E2E-2** | UI / Layout | Render 3-pane library workspace with collection tree, tags, inspector | `docs/evidence/02-library-workspace.png` | **PASS** |
+| **E2E-2** | UI / Metrics | Render 3-pane library workspace with collection tree, CORE rank filter (`A*`), and citations sort | `docs/evidence/02-library-workspace.png` | **PASS** |
 | **E2E-3** | Dashboard | Display KPIs, storage quota bar, collection counts, recent activity | `docs/evidence/03-dashboard.png` | **PASS** |
 | **E2E-4** | PDF Viewer | Render multi-page PDF via PDF.js canvas and track reading page | `docs/evidence/04-pdf-viewer.png` | **PASS** |
 | **E2E-5** | R1 / Worker / FTS | Upload PDF in UI → worker indexes body text → FTS finds paper → duplicate upload rejected with `[DUPLICATE_PAPER]` | `docs/evidence/05-duplicate-upload-r1.png` | **PASS** |

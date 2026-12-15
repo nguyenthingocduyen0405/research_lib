@@ -146,8 +146,23 @@ async function lookupOpenAlexByTitle(rawTitle) {
   const tokens = title.split(/\s+/).filter(Boolean);
   if (title.length < 15 || tokens.length < 3) return null;
 
-  const url = `${env.openalexApiUrl}?search=${encodeURIComponent(title)}&per-page=5`;
-  const data = await fetchJsonSafe(url, 5000);
+  // Sanitize characters that have special meaning in OpenAlex filter syntax (:, ,, |)
+  const filterSafeTitle = title
+    .replace(/[:|,;!?()[\]{}"']+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Prefer strict title.search filter first; fall back to general search
+  let data = await fetchJsonSafe(
+    `${env.openalexApiUrl}?filter=title.search:${encodeURIComponent(filterSafeTitle)}&per-page=5`,
+    5000
+  );
+  if (!Array.isArray(data?.results) || data.results.length === 0) {
+    data = await fetchJsonSafe(
+      `${env.openalexApiUrl}?search=${encodeURIComponent(filterSafeTitle)}&per-page=5`,
+      5000
+    );
+  }
   const results = Array.isArray(data?.results) ? data.results : [];
 
   let best = null;
@@ -246,7 +261,8 @@ export async function enrichPaperMetadata({
       if (!enrichedVenue || /\b(arxiv|preprint)\b/i.test(enrichedVenue)) {
         enrichedVenue = bestSource.display_name;
       }
-      if (bestSource.id) {
+      // Only fetch 2yr mean citedness for published conferences/journals, not preprint repositories (e.g. arXiv)
+      if (bestSource.id && !isPreprintSource(bestSource)) {
         venueIf2yr = await fetchSourceTwoYearCitedness(bestSource.id);
       }
     }

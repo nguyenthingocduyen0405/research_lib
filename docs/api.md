@@ -41,7 +41,7 @@ All non-2xx responses use a single predictable JSON shape:
 ### Papers & PDF Storage
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/api/papers` | Owner | Full-text search + filter (`year`, `venue`, `collectionId`, `tagId`, `readingStatus`, `favorite`) + sort + pagination (excludes trashed papers) |
+| `GET` | `/api/papers` | Owner | Full-text search + filter (`year`, `venue`, `venueRank`, `collectionId`, `tagId`, `readingStatus`, `favorite`) + sort (`newest`, `citations_desc`, `impact_desc`, `rank_desc`, etc.) + pagination (excludes trashed papers) |
 | `GET` | `/api/papers/trash` | Owner | List soft-deleted papers |
 | `POST` | `/api/papers` | Owner | Manual metadata creation (`METADATA_ONLY`) |
 | `POST` | `/api/papers/import` | Owner | Import metadata from Crossref (DOI) or arXiv ID |
@@ -51,6 +51,7 @@ All non-2xx responses use a single predictable JSON shape:
 | `POST` | `/api/papers/:id/favorite` | Owner | Toggle favorite flag |
 | `POST` | `/api/papers/:id/versions` | Owner | Upload a new PDF version (monotonic `version_number`) |
 | `POST` | `/api/papers/:id/retry` | Owner | Retry `FAILED` background job (`FAILED -> PENDING`) |
+| `POST` | `/api/papers/:id/enrich` | Owner | Auto-fetch academic metrics (OpenAlex citation count, 2yr mean citedness) & CORE venue rank |
 | `GET` | `/api/papers/:id/pdf` | Owner | Stream PDF inline for PDF.js viewer (`?versionId=...`) |
 | `GET` | `/api/papers/:id/download` | Owner | Download PDF as attachment |
 | `DELETE` | `/api/papers/:id` | Owner | Soft-delete paper (moves to Trash, cancels active jobs) |

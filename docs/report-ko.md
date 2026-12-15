@@ -36,9 +36,9 @@
 ### 구현한 기능
 - **인증·보안**: bcrypt(cost 10) 비밀번호 해시, JWT 발급 및 검증, helmet 보안 헤더, rate limiting, DOMPurify 기반 Markdown XSS 방어, PDF 내부 JavaScript 실행 차단(`isEvalSupported: false`)
 - **논문 및 PDF 관리**: 단일/다중 PDF 업로드, Crossref(DOI) 및 arXiv 공식 API 메타데이터 조회(추출 불가 시 임의 생성 금지), 브라우저 내장 PDF.js 뷰어 및 다운로드, 버전 히스토리 관리, 휴지통(소프트 삭제·복원·영구 삭제 및 용량 회수)
-- **비동기 PDF 파이프라인**: Redis 7 + BullMQ 백그라운드 워커가 MinIO 객체 존재·SHA-256 무결성 검증, `pdfjs-dist` 기반 페이지 수·본문 텍스트·실제 메타데이터 추출, PostgreSQL `tsvector` + GIN 전문 검색 인덱스 자동 갱신
+- **비동기 PDF 파이프라인 및 학술 지표 자동 보강**: Redis 7 + BullMQ 백그라운드 워커가 MinIO 객체 존재·SHA-256 무결성 검증, `pdfjs-dist` 기반 페이지 수·본문 텍스트·실제 메타데이터 추출, PostgreSQL `tsvector` + GIN 전문 검색 인덱스 자동 갱신을 수행하며, 본문에서 추출한 DOI/arXiv ID 및 제목을 바탕으로 **OpenAlex 무료 공개 API**(실제 인용 수, 2년 평균 인용 `2yr_mean_citedness`)와 **CORE 학회/저널 등급(`A* / A / B / C`)** 을 자동 분류·저장합니다(미일치 시 임의 지표 생성 금지, 외부 API 장애 시에도 PDF 처리는 정상 `READY` 완료).
 - **동시성 및 분산 정합성 제어**: 부분 유일 인덱스(R1), `storage_quotas FOR UPDATE` 행 잠금(R3), 낙관적 잠금 `version`(R6), 결정적 `jobId` 멱등성(R7), 고정 순서 잠금 + `WITH RECURSIVE` 순환 방지(R8), Two-Phase State + 보상(Compensation) + **Transactional Outbox Relay** + 사후 정합성 조정(Reconciliation)
-- **검증 체계**: 실제 PostgreSQL 16 + Redis 7 + MinIO 연동 자동 테스트 **23건**(단위 5 + 통합 10 + 동시성/장애 주입/Outbox 복구 8), 기본 부하 테스트(200 req / concurrency 20), 실제 Chrome Playwright E2E 10건 및 화면 캡처
+- **검증 체계**: 실제 PostgreSQL 16 + Redis 7 + MinIO 연동 자동 테스트 **26건**(단위 7 + 통합 11 + 동시성/장애 주입/Outbox 복구 8), 기본 부하 테스트(200 req / concurrency 20), 실제 Chrome Playwright E2E 10건 및 화면 캡처
 
 ### 이번 버전에서 구현하지 않은 기능과 이유
 | 기능 | 제외한 이유 |
@@ -134,12 +134,13 @@
 | `GET` | `/api/health` | 공개 | PostgreSQL, Redis, MinIO 연결 상태 확인 |
 | `POST` | `/api/auth/signup`, `/api/auth/login` | 공개 | 회원가입(bcrypt + 쿼터 초기화), JWT 발급 |
 | `GET`, `PATCH` | `/api/auth/me` | 인증 | 내 프로필·언어·실시간 스토리지 쿼터 조회 및 수정 |
-| `GET` | `/api/papers` | 소유자 | FTS 검색(`search`), 필터(`year, venue, collectionId, tagId, readingStatus, favorite`), 정렬·페이지네이션(R9 소프트 삭제 제외) |
+| `GET` | `/api/papers` | 소유자 | FTS 검색(`search`), 필터(`year, venue, venueRank, collectionId, tagId, readingStatus, favorite`), 정렬(`newest, citations_desc, impact_desc, rank_desc` 등)·페이지네이션(R9 소프트 삭제 제외) |
 | `POST` | `/api/papers/upload` | 소유자 | 단일/다중 PDF 업로드 (`multipart/form-data`, R1·R3·R4·R5) |
 | `POST` | `/api/papers/import`, `/api/papers` | 소유자 | DOI(Crossref) / arXiv 메타데이터 가져오기 및 수동 등록(`METADATA_ONLY`) |
 | `GET`, `PATCH` | `/api/papers/:id` | 소유자 | 논문 상세 조회, 메타데이터 수정(R6 `version` 낙관적 잠금 필수) |
 | `POST` | `/api/papers/:id/versions` | 소유자 | 기존 논문의 새 PDF 버전(`v2+`) 업로드(R10 단조 증가) |
 | `POST` | `/api/papers/:id/retry` | 소유자 | `FAILED` 상태 작업 재시도(`FAILED → PENDING`, R10) |
+| `POST` | `/api/papers/:id/enrich` | 소유자 | OpenAlex 인용 수·2년 평균 인용 및 CORE 학회 등급 자동 재조회(R2 소유권 검증) |
 | `GET` | `/api/papers/:id/pdf`, `/download` | 소유자 | PDF.js 인라인 스트림 및 다운로드(R2 소유권 검증) |
 | `DELETE` | `/api/papers/:id` | 소유자 | 소프트 삭제(휴지통 이동, 진행 중 작업 `CANCELED`) |
 | `GET`, `POST`, `DELETE` | `/api/papers/trash`, `/:id/restore`, `/:id/permanent` | 소유자 | 휴지통 목록, 복원(R1 재검증), 영구 삭제(쿼터 회수 + MinIO 삭제) |
@@ -228,7 +229,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 
 ## 04. 검증 결과
 
-### 자동 테스트 (실제 PostgreSQL 16 + Redis 7 + MinIO 연동 — 23 / 23 PASS)
+### 자동 테스트 (실제 PostgreSQL 16 + Redis 7 + MinIO 연동 — 26 / 26 PASS)
 `backend` 폴더에서 `npm test`로 실행하며, 원본 출력은 [`docs/evidence/test-output.txt`](./evidence/test-output.txt)에 저장했습니다.
 
 | 번호 | 검증 규칙 | 준비 상태 | 수행 동작 | 예상 결과 | 결과 |
@@ -237,7 +238,9 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **U2** | R1 | 없음 | DOI URL/접두사, arXiv `v1/v2` 정규화 | 표준 식별자로 통일 | **PASS** |
 | **U3** | R10 | 없음 | 허용/비허용 처리·읽기 상태 전이 호출 | 허용만 통과, `UPLOADING→READY` 등 예외 | **PASS** |
 | **U4** | 인용 | 샘플 논문 | BibTeX·RIS 생성 | 유효한 `@inproceedings`, `TY - JOUR` 생성 | **PASS** |
-| **U5** | R4/워커 | 2쪽 PDF | `pdfjs-dist` 텍스트·메타 추출 | `pageCount=2`, 본문·제목·저자 추출 | **PASS** |
+| **U5** | R4/워커 | 2쪽 PDF | `pdfjs-dist` 텍스트·메타 추출 및 UTF-8 파일명 복원 | `pageCount=2`, 본문·제목·저자·한글/베트남어 파일명 정상 복원 | **PASS** |
+| **U6** | 학술 지표/CORE | 없음 | CORE `A*/A/B/C` 학회·저널, arXiv 프리프린트, 미확인 학회 분류 | 공식 등급 매핑, 프리프린트·미확인 학회는 `null`(임의 생성 금지) | **PASS** |
+| **U7** | 학술 지표/ID | PDF 본문 텍스트 | 본문 DOI·arXiv 정규식 추출 및 제목 유사도 가드 | DOI/arXiv 정규화 추출, 무관 제목 유사도 `< 0.3` 차단 | **PASS** |
 | **T1** | 인증 | 빈 DB | `/api/health`, 중복 가입, 오비밀번호, 프로필 수정 | `200`, `409 DUPLICATE_EMAIL`, `401`, `200` | **PASS** |
 | **T2** | R2 | Alice/Bob/Admin | 비로그인, 타인 논문 조회/수정/삭제/노트, 일반 유저 관리자 API | `401`, 타인 전부 `403 FORBIDDEN`, Admin `200` | **PASS** |
 | **T3** | R1 | Alice 논문 1건 | 동일 DOI/arXiv 재등록(Alice vs Bob) | Alice `409 DUPLICATE_PAPER`, Bob `201` | **PASS** |
@@ -248,6 +251,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **T8** | R8 | `A → B → C` | `A.parent = A`, `A.parent = C` 시도 | 둘 다 `409 COLLECTION_CYCLE` | **PASS** |
 | **T9** | R9/R3 | `READY` 논문 | 소프트 삭제 → 검색 → 휴지통 → 복원 → 영구 삭제 | 검색 제외, 복원 성공, MinIO 삭제 및 쿼터 원복 | **PASS** |
 | **T10** | R10 | `READY` v1 논문 | `READY` 재시도, v2 업로드, 읽기 이력, 인용, 대시보드 | `409`, `v2` 승격, 진행률 100%, 인용·대시보드 일치 | **PASS** |
+| **T11** | 학술 지표/R2/장애 격리 | 모의 OpenAlex 서버 + 워커 | PDF 본문 DOI 자동 보강, `/enrich`(소유자 vs Bob), `venueRank=A*` 필터·인용/IF 정렬, OpenAlex `503` 장애 주입 | 인용 수·2yr-IF·`A*` 자동 저장, Bob `403`, 필터·정렬 일치, `503` 장애 시에도 PDF 정상 `READY` | **PASS** |
 | **C1** | R1 (#1) | 빈 라이브러리 | 동일 PDF 2건 동시 업로드(`Promise.all`) | 1건 `201`, 1건 `409 DUPLICATE_PAPER`, DB 1건 | **PASS** |
 | **C2** | R3 (#2) | 1.5배 잔여 쿼터 | 서로 다른 PDF 2건 동시 업로드 | `FOR UPDATE` 직렬화: 1건 `201`, 1건 `409 QUOTA_EXCEEDED` | **PASS** |
 | **C3** | R6 (#3) | `v1` 연구 노트 | 두 기기에서 동시 `version=1` 수정 | 1건 `200(v2)`, 1건 `409 VERSION_CONFLICT` | **PASS** |
@@ -258,7 +262,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **C8** | Outbox 복구 | Redis 전 실패 주입 | DB `PENDING` 커밋 직후 강제 실패 → Redis 미등록 확인 → `reconcile` Outbox Relay 실행 | Outbox Relay가 Redis 재등록 → 워커가 `READY` 완료 | **PASS** |
 
 ```text
-tests 23 | pass 23 | fail 0 | duration_ms 9777.3
+tests 26 | pass 26 | fail 0 | duration_ms 16349.0
 ```
 
 ### 기본 부하 테스트 (`backend/test/load.test.js`)
@@ -354,7 +358,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ### 2) 전체 자동 검증 재현
 ```bash
-# 단위(5) + 통합(10) + 동시성/장애 주입/Outbox(8) = 23건
+# 단위(7) + 통합(11) + 동시성/장애 주입/Outbox(8) = 26건
 cd backend && npm test
 
 # 기본 부하 테스트 (200 req, concurrency 20)
