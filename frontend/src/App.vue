@@ -262,6 +262,36 @@ async function handleLogout() {
 }
 
 // Paper lifecycle handlers
+let processingPollTimer: number | null = null;
+function stopProcessingPoll() {
+  if (processingPollTimer !== null) {
+    window.clearTimeout(processingPollTimer);
+    processingPollTimer = null;
+  }
+}
+
+function pollPaperUntilSettled(paperId: number, attemptsLeft = 12) {
+  stopProcessingPoll();
+  if (attemptsLeft <= 0) return;
+  processingPollTimer = window.setTimeout(async () => {
+    try {
+      const res = await api.getPaper(paperId);
+      if (selectedPaper.value?.id === paperId) {
+        selectedPaper.value = res.paper;
+      }
+      await loadPapers();
+      const st = res.paper.processingStatus;
+      if (st === 'UPLOADING' || st === 'PENDING' || st === 'PROCESSING') {
+        pollPaperUntilSettled(paperId, attemptsLeft - 1);
+      } else {
+        await refreshUserAndMeta();
+      }
+    } catch {
+      // stop polling if deleted or network interrupted
+    }
+  }, 1200);
+}
+
 async function onPaperAdded(paper: Paper | null, message: string) {
   addPaperModal.value.open = false;
   notify('success', message);
@@ -270,14 +300,12 @@ async function onPaperAdded(paper: Paper | null, message: string) {
   await loadPapers();
   if (paper) {
     await openPaperDetail(paper.id);
-    // Poll briefly if background processing is active
-    if (paper.processingStatus === 'PENDING' || paper.processingStatus === 'PROCESSING') {
-      setTimeout(async () => {
-        if (selectedPaper.value?.id === paper.id) {
-          await openPaperDetail(paper.id);
-          await loadPapers();
-        }
-      }, 1800);
+    if (
+      paper.processingStatus === 'UPLOADING' ||
+      paper.processingStatus === 'PENDING' ||
+      paper.processingStatus === 'PROCESSING'
+    ) {
+      pollPaperUntilSettled(paper.id);
     }
   }
 }
@@ -286,6 +314,13 @@ async function onPaperUpdated(updated: Paper) {
   selectedPaper.value = updated;
   await loadPapers();
   await refreshUserAndMeta();
+  if (
+    updated.processingStatus === 'UPLOADING' ||
+    updated.processingStatus === 'PENDING' ||
+    updated.processingStatus === 'PROCESSING'
+  ) {
+    pollPaperUntilSettled(updated.id);
+  }
 }
 
 async function onPaperDeleted(paperId: number) {

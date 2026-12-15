@@ -902,6 +902,7 @@ export async function importPaperByIdentifier(actor, { doi, arxivId, collectionI
     venueRank: enrichment?.venueRank ?? classifyVenueRank(resolvedVenue),
     openalexId: enrichment?.openalexId ?? null,
     metricsSource: enrichment?.metricsSource ?? null,
+    _skipAutoEnrich: true,
   });
 }
 
@@ -917,8 +918,46 @@ export async function createManualPaper(actor, data = {}) {
     throw Errors.validation('Publication year must be between 1800 and 2100.');
   }
   const keywords = parseKeywords(data.keywords);
-  const authors = parseAuthors(data.authors);
+  let authors = parseAuthors(data.authors);
   const collectionId = data.collectionId ? Number.parseInt(data.collectionId, 10) : null;
+
+  let venueText = String(data.venue || '').trim();
+  let finalYear = publicationYear;
+  let citationCount = data.citationCount ?? null;
+  let venueIf2yr = data.venueIf2yr ?? null;
+  let venueRank = data.venueRank ?? classifyVenueRank(venueText);
+  let openalexId = data.openalexId ?? null;
+  let metricsSource = data.metricsSource || (venueRank ? 'core' : null);
+
+  // Best-effort automatic OpenAlex + CORE enrichment for manual entries as well
+  if (!data._skipAutoEnrich && env.enableAutoEnrichment && citationCount === null) {
+    try {
+      const enrichment = await enrichPaperMetadata({
+        title,
+        doi: normalizedDoi,
+        arxivId: normalizedArxiv,
+        venue: venueText,
+      });
+      if (enrichment.matchedOpenAlex || enrichment.venueRank) {
+        if ((!venueText || /\b(arxiv|preprint)\b/i.test(venueText)) && enrichment.resolvedVenue) {
+          venueText = enrichment.resolvedVenue;
+        }
+        if (finalYear === null && enrichment.resolvedYear) {
+          finalYear = enrichment.resolvedYear;
+        }
+        if (authors.length === 0 && enrichment.resolvedAuthors?.length > 0) {
+          authors = enrichment.resolvedAuthors;
+        }
+        citationCount = enrichment.citationCount;
+        venueIf2yr = enrichment.venueIf2yr;
+        venueRank = enrichment.venueRank ?? classifyVenueRank(venueText);
+        openalexId = enrichment.openalexId;
+        metricsSource = enrichment.metricsSource || (venueRank ? 'core' : null);
+      }
+    } catch {
+      // Never block manual creation if external API is unreachable
+    }
+  }
 
   let paperId;
   try {
@@ -929,13 +968,8 @@ export async function createManualPaper(actor, data = {}) {
         if (Number(colRes.rows[0].owner_id) !== actor.id) throw Errors.forbidden();
       }
 
-      const venueText = String(data.venue || '').trim();
-      const venueRank = data.venueRank ?? classifyVenueRank(venueText);
-      const metricsSource = data.metricsSource || (venueRank ? 'core' : null);
       const hasMetrics =
-        data.citationCount !== undefined && data.citationCount !== null
-          ? true
-          : Boolean(data.openalexId || venueRank);
+        citationCount !== null ? true : Boolean(openalexId || venueRank);
 
       const res = await client.query(
         `INSERT INTO papers (
@@ -950,7 +984,7 @@ export async function createManualPaper(actor, data = {}) {
           actor.id,
           title,
           String(data.abstract || '').trim(),
-          publicationYear,
+          finalYear,
           venueText,
           data.doi ? String(data.doi).trim() : null,
           normalizedDoi,
@@ -958,10 +992,10 @@ export async function createManualPaper(actor, data = {}) {
           normalizedArxiv,
           keywords,
           String(data.sourceUrl || '').trim(),
-          data.citationCount ?? null,
-          data.venueIf2yr ?? null,
+          citationCount,
+          venueIf2yr,
           venueRank,
-          data.openalexId ?? null,
+          openalexId,
           metricsSource,
           hasMetrics,
         ]

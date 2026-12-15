@@ -102,7 +102,7 @@ const messages: Record<Lang, Record<string, string>> = {
     venueIf2yrLabel: '2년 평균 인용 (2yr-IF)',
     venueIfShort: '2yr-IF',
     academicMetricsTitle: '학술 지표 (OpenAlex · CORE)',
-    refreshMetrics: '지표 자동 조회',
+    refreshMetrics: '지표 새로고침',
     refreshingMetrics: '조회 중...',
     metricsNoData: '아직 조회된 지표가 없습니다. "지표 자동 조회"로 OpenAlex·CORE 정보를 가져올 수 있습니다.',
     byVenueRank: '학회/저널 등급 분포 (CORE)',
