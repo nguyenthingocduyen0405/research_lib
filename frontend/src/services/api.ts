@@ -2,8 +2,10 @@ import type {
   ApiErrorPayload,
   CollectionItem,
   DashboardData,
+  Lang,
   Paper,
   PaperRelation,
+  PaperSummaryResponse,
   ReadingHistoryItem,
   ReadingProgress,
   ResearchNote,
@@ -154,6 +156,13 @@ export const api = {
         metricsSource: string | null;
       };
     }>(`/papers/${id}/enrich`, { method: 'POST' }),
+  getPaperSummary: (id: number, lang: Lang) =>
+    request<PaperSummaryResponse>(`/papers/${id}/summary?lang=${encodeURIComponent(lang)}`),
+  generatePaperSummary: (id: number, body: { language: Lang; force?: boolean; strict?: boolean }) =>
+    request<PaperSummaryResponse>(`/papers/${id}/summary`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   softDeletePaper: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/papers/${id}`, { method: 'DELETE' }),
   restorePaper: (id: number) =>

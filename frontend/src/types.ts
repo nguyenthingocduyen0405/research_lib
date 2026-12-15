@@ -204,3 +204,45 @@ export interface ApiErrorPayload {
   message: string;
   details?: Record<string, unknown>;
 }
+
+export interface PaperSummarySection {
+  heading: string;
+  keyPoints: string[];
+}
+
+export interface PaperSummary {
+  id: number | null;
+  paperId: number;
+  paperVersionId: number | null;
+  language: Lang;
+  overview: string;
+  sections: PaperSummarySection[];
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  truncated: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LlmQuotaInfo {
+  usedToday: number;
+  dailyLimit: number;
+  remainingToday: number;
+  tokensUsedToday: number;
+  dailyTokenBudget: number;
+  remainingTokensToday: number;
+  geminiConfigured: boolean;
+  cooldownSeconds: number;
+}
+
+export interface PaperSummaryResponse {
+  summary: PaperSummary | null;
+  cached: boolean;
+  fallback: boolean;
+  warningCode: string | null;
+  hasContent?: boolean;
+  processingStatus?: ProcessingStatus;
+  quota: LlmQuotaInfo;
+}

@@ -255,6 +255,41 @@ export const openApiSpec = {
         responses: { 200: { description: 'Enriched paper and metric summary' }, 403: { description: 'FORBIDDEN' } },
       },
     },
+    '/papers/{id}/summary': {
+      get: {
+        tags: ['Papers'],
+        summary: 'Get cached section-by-section summary and daily LLM quota status (0 tokens spent)',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'lang', in: 'query', schema: { type: 'string', enum: ['ko', 'en', 'vi'], default: 'ko' } },
+        ],
+        responses: { 200: { description: 'Cached summary (or null) and quota status' }, 403: { description: 'FORBIDDEN' } },
+      },
+      post: {
+        tags: ['Papers'],
+        summary: 'Generate or retrieve section-by-section summary in ko/en/vi via Gemini API with token protection, cache, circuit breaker, and extractive fallback',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  language: { type: 'string', enum: ['ko', 'en', 'vi'], default: 'ko' },
+                  force: { type: 'boolean', default: false },
+                  strict: { type: 'boolean', default: false },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Structured section summary with cache/fallback & token metadata' },
+          403: { description: 'FORBIDDEN' },
+          429: { description: 'LLM_DAILY_LIMIT_EXCEEDED / LLM_QUOTA_EXHAUSTED (when strict=true)' },
+        },
+      },
+    },
     '/papers/{id}/pdf': {
       get: {
         tags: ['Papers'],

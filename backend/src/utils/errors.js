@@ -66,4 +66,20 @@ export const Errors = {
     new AppError(409, 'DUPLICATE_RELATION', 'These papers are already linked.'),
   externalLookupFailed: (message) =>
     new AppError(502, 'EXTERNAL_LOOKUP_FAILED', message),
+  llmDailyLimitExceeded: (details) =>
+    new AppError(
+      429,
+      'LLM_DAILY_LIMIT_EXCEEDED',
+      'Daily AI summary limit reached for this account. Cached summaries remain available.',
+      details
+    ),
+  llmQuotaExhausted: (details) =>
+    new AppError(
+      429,
+      'LLM_QUOTA_EXHAUSTED',
+      'Gemini API quota or rate limit is temporarily exhausted. Please retry after cooldown.',
+      details
+    ),
+  llmUnavailable: (message = 'AI summary service is temporarily unavailable.') =>
+    new AppError(503, 'LLM_UNAVAILABLE', message),
 };

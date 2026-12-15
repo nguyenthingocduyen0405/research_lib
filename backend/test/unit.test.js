@@ -17,6 +17,11 @@ import {
   extractIdentifiersFromText,
   computeTitleSimilarity,
 } from '../src/utils/venueRanking.js';
+import {
+  preparePaperTextForSummary,
+  buildExtractiveSectionSummary,
+  parseGeminiSummaryJson,
+} from '../src/utils/sectionParser.js';
 
 test('U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files', () => {
   const validPdf = buildSamplePdfBuffer({ title: 'Valid Paper', pages: ['Hello world'] });
@@ -153,4 +158,51 @@ test('U7: Identifier extractor parses DOI/arXiv from PDF body and title similari
       'Attention Is All You Need'
     ) < 0.3
   );
+});
+
+test('U8 (Summary Token Protection): Strips trailing References and enforces head+tail maxChars budget', () => {
+  const intro = '1. Introduction\nThis paper references prior work on KV caching and memory paging. '.repeat(20);
+  const method = '2. Proposed Method\nWe design a two-level block table for zero-copy prefix sharing. '.repeat(25);
+  const conclusion = '5. Conclusion\nOur system achieves 3.2x higher throughput with less than 4% waste.';
+  const refs =
+    '\nReferences\n' +
+    '[1] Author A. Some cited paper. 2020.\n'.repeat(20) +
+    '\nReferences\n' +
+    '[21] Author B. Another cited paper on next page. 2021.\n'.repeat(20);
+  const full = `${intro}\n\n${method}\n\n${conclusion}\n${refs}`;
+
+  const stripped = preparePaperTextForSummary(full, { maxChars: 10000 });
+  assert.equal(stripped.referencesStripped, true);
+  assert.equal(stripped.truncated, false);
+  assert.doesNotMatch(stripped.text, /\[1\] Author A/);
+  assert.match(stripped.text, /5\. Conclusion/);
+
+  const truncated = preparePaperTextForSummary(full, { maxChars: 1200 });
+  assert.equal(truncated.truncated, true);
+  assert.ok(truncated.finalChars <= 1300);
+  assert.match(truncated.text, /1\. Introduction/);
+  assert.match(truncated.text, /5\. Conclusion/);
+});
+
+test('U9 (Summary Parser & Fallback): Parses strict Gemini JSON and extracts deterministic sections without LLM', () => {
+  const fenced = '```json\n{"overview":"Core overview.","sections":[{"heading":"1. 서론","keyPoints":["핵심 문제 정의","동기 설명"]}]}\n```';
+  const parsed = parseGeminiSummaryJson(fenced);
+  assert.equal(parsed.overview, 'Core overview.');
+  assert.equal(parsed.sections.length, 1);
+  assert.equal(parsed.sections[0].heading, '1. 서론');
+  assert.equal(parsed.sections[0].keyPoints.length, 2);
+
+  assert.throws(() => parseGeminiSummaryJson('not json at all'));
+  assert.throws(() => parseGeminiSummaryJson('{"overview":"x","sections":[]}'));
+
+  const ext = buildExtractiveSectionSummary({
+    title: 'Sample System',
+    abstract: 'This abstract explains the core problem in distributed serving systems.',
+    fullText:
+      '1. Introduction\nModern serving systems face severe memory fragmentation across long prompts.\n\n2. Method\nWe partition KV cache blocks dynamically across GPU memory pools.\n\n3. Conclusion\nThroughput improves by 2.8x on A100 benchmarks.',
+  });
+  assert.ok(ext.sections.length >= 3);
+  assert.equal(ext.sections[0].heading, 'Abstract');
+  assert.ok(ext.sections.some((s) => /Introduction/i.test(s.heading)));
+  assert.ok(ext.sections.some((s) => /Conclusion/i.test(s.heading)));
 });

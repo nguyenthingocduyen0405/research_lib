@@ -78,18 +78,20 @@ async function main() {
     await page.click('[data-testid="nav-all-papers"]');
     await page.waitForSelector('[data-testid="paper-inspector"]', { timeout: 8000 });
 
-    // 4. Open PDF Viewer and navigate page
+    // 4. Open PDF Viewer -> verify PDF.js canvas + side-by-side Section Summary pane
     await page.click('[data-testid="open-pdf-btn"]');
     await page.waitForSelector('[data-testid="pdf-viewer-modal"]', { timeout: 10000 });
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-testid="pdf-page-indicator"]');
       return el && /\/\s*[1-9]/.test(el.textContent || '');
     }, { timeout: 10000 });
+    await page.waitForSelector('[data-testid="pdf-summary-pane"]', { timeout: 10000 });
+    await page.waitForSelector('[data-testid="summary-section-card"]', { timeout: 10000 });
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(evidenceDir, '04-pdf-viewer.png') });
     // Close PDF viewer
     await page.locator('[data-testid="pdf-viewer-modal"] button:has-text("✕")').click();
-    record('E2E-4', 'In-browser PDF.js rendering and page tracking', 'PASS');
+    record('E2E-4', 'In-browser split PDF.js viewer with section-by-section summary pane', 'PASS');
 
     // 5. Upload new PDF -> reaches READY -> Duplicate upload blocked (R1)
     await page.click('[data-testid="open-upload-btn"]');

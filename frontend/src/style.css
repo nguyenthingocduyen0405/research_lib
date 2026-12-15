@@ -697,12 +697,123 @@ a:hover {
 }
 
 .modal-box.modal-xl {
-  max-width: 1120px;
-  height: 90vh;
+  max-width: 96vw;
+  width: 1420px;
+  height: 92vh;
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+.pdf-reader-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(320px, var(--pdf-pane-pct, 58%)) 6px minmax(320px, 1fr);
+  overflow: hidden;
+}
+
+.pdf-reader-body.summary-hidden {
+  grid-template-columns: 1fr;
+}
+
+.pdf-canvas-pane {
+  overflow: auto;
+  background: #334155;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 20px;
+  min-width: 0;
+}
+
+.pdf-summary-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.pdf-summary-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.pdf-summary-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.summary-section-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.summary-section-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: none;
+  background: var(--surface-alt);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.summary-section-list {
+  margin: 0;
+  padding: 10px 14px 12px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.pdf-summary-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+@media (max-width: 960px) {
+  .pdf-reader-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .pdf-reader-body .split-resizer {
+    display: none;
+  }
+  .pdf-summary-pane {
+    border-top: 1px solid var(--border);
+  }
 }
 
 .form-grid {

@@ -325,6 +325,45 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_created ON audit_logs (actor_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_target ON audit_logs (target_type, target_id, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS paper_summaries (
+  id BIGSERIAL PRIMARY KEY,
+  paper_id BIGINT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+  paper_version_id BIGINT REFERENCES paper_versions(id) ON DELETE SET NULL,
+  owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  language TEXT NOT NULL CHECK (language IN ('ko', 'en', 'vi')),
+  content_hash TEXT NOT NULL,
+  overview TEXT NOT NULL DEFAULT '',
+  sections JSONB NOT NULL DEFAULT '[]'::jsonb,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INT NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  output_tokens INT NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  truncated BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (paper_id, language, content_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_paper_summaries_paper_lang
+  ON paper_summaries (paper_id, language, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS llm_usage_logs (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  paper_id BIGINT REFERENCES papers(id) ON DELETE SET NULL,
+  language TEXT NOT NULL CHECK (language IN ('ko', 'en', 'vi')),
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('SUCCESS', 'QUOTA_EXHAUSTED', 'FAILED', 'FALLBACK')),
+  input_tokens INT NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  output_tokens INT NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  error_code TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_llm_usage_logs_user_day
+  ON llm_usage_logs (user_id, created_at DESC);
+
 -- Full-text search trigger: indexes title (A), authors & keywords (B), abstract (C), PDF full text (D)
 -- Uses both 'english' (stemming) and 'simple' (exact tokens, IDs, Korean terms)
 CREATE OR REPLACE FUNCTION update_paper_search_vector()

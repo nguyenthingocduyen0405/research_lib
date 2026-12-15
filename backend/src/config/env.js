@@ -39,6 +39,36 @@ export const env = {
   get enableAutoEnrichment() {
     return process.env.ENABLE_AUTO_ENRICHMENT !== 'false';
   },
+  get geminiApiKey() {
+    return String(process.env.GEMINI_API_KEY || '').trim();
+  },
+  get geminiApiBaseUrl() {
+    return (
+      process.env.GEMINI_API_BASE_URL ||
+      'https://generativelanguage.googleapis.com/v1beta/models'
+    ).replace(/\/+$/, '');
+  },
+  get geminiModel() {
+    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  },
+  get geminiFallbackModel() {
+    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-2.5-flash-lite';
+  },
+  get geminiMaxInputChars() {
+    return parseIntEnv(process.env.GEMINI_MAX_INPUT_CHARS, 60000);
+  },
+  get geminiMaxOutputTokens() {
+    return parseIntEnv(process.env.GEMINI_MAX_OUTPUT_TOKENS, 4096);
+  },
+  get geminiDailyUserLimit() {
+    return parseIntEnv(process.env.GEMINI_DAILY_USER_LIMIT, 20);
+  },
+  get geminiDailyUserTokenBudget() {
+    return parseIntEnv(process.env.GEMINI_DAILY_USER_TOKEN_BUDGET, 300000);
+  },
+  get geminiTimeoutMs() {
+    return parseIntEnv(process.env.GEMINI_TIMEOUT_MS, 45000);
+  },
   get faultInject() {
     return process.env.FAULT_INJECT || '';
   },

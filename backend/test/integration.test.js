@@ -6,6 +6,7 @@ import { closeQueueResources } from '../src/services/queueService.js';
 import { buildSamplePdfBuffer } from '../src/utils/samplePdf.js';
 import { headPdfObject } from '../src/services/storageService.js';
 import { clearSourceMetricsCache } from '../src/services/enrichmentService.js';
+import { resetSummaryRuntimeState } from '../src/services/summaryService.js';
 import { startTestContext } from './helpers.js';
 
 let ctx;
@@ -601,5 +602,246 @@ test('T11 (Auto Metrics Enrichment + Filtering/Sorting + Graceful Degradation): 
     else process.env.ENABLE_AUTO_ENRICHMENT = prevEnable;
     clearSourceMetricsCache();
     await new Promise((resolve) => mockServer.close(resolve));
+  }
+});
+
+test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight dedup, fallback model, circuit breaker, daily limit, and R2 ownership', async () => {
+  let mockMode = 'ok'; // 'ok' | 'primary_429' | 'all_429'
+  let geminiCallCount = 0;
+  let lastApiKeyHeader = '';
+  let lastRequestUrl = '';
+  const modelsHit = [];
+
+  const mockGemini = http.createServer(async (req, res) => {
+    geminiCallCount += 1;
+    lastApiKeyHeader = req.headers['x-goog-api-key'] || '';
+    lastRequestUrl = req.url || '';
+
+    // Consume body
+    let rawBody = '';
+    for await (const chunk of req) rawBody += chunk;
+
+    const modelMatch = lastRequestUrl.match(/\/models\/([^:]+):generateContent/);
+    const modelName = modelMatch ? decodeURIComponent(modelMatch[1]) : 'unknown';
+    modelsHit.push(modelName);
+
+    // Small delay to exercise single-flight concurrency deduplication
+    await new Promise((r) => setTimeout(r, 80));
+
+    if (mockMode === 'all_429' || (mockMode === 'primary_429' && modelName === 'gemini-2.5-flash')) {
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
+      res.end(JSON.stringify({
+        error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for model ' + modelName },
+      }));
+      return;
+    }
+
+    const isVi = rawBody.includes('Vietnamese');
+    const isEn = rawBody.includes('Target Language: English');
+    const summaryPayload = isVi
+      ? {
+          overview: 'Bài báo đề xuất phương pháp phân trang bộ nhớ KV-Cache giúp tăng thông lượng LLM.',
+          sections: [
+            { heading: '1. Giới thiệu (Introduction)', keyPoints: ['Phân mảnh bộ nhớ KV-Cache làm giảm batch size.'] },
+            { heading: '2. Phương pháp (Method)', keyPoints: ['Chia KV-Cache thành các khối cố định như bộ nhớ ảo.'] },
+            { heading: '3. Kết luận (Conclusion)', keyPoints: ['Tăng thông lượng 3.1x so với baseline.'] },
+          ],
+        }
+      : isEn
+        ? {
+            overview: 'This paper proposes paged KV-cache memory management for LLM serving.',
+            sections: [
+              { heading: '1. Introduction', keyPoints: ['KV cache fragmentation limits serving throughput.'] },
+              { heading: '2. Conclusion', keyPoints: ['Throughput increases by 3.1x over baselines.'] },
+            ],
+          }
+        : {
+            overview: '본 논문은 LLM 서빙을 위한 페이징 기반 KV 캐시 메모리 관리를 제안합니다.',
+            sections: [
+              { heading: '1. 서론 (Introduction)', keyPoints: ['KV 캐시 단편화가 배치 크기를 제한함.'] },
+              { heading: '2. 결론 (Conclusion)', keyPoints: ['기존 대비 3.1배 처리량 향상 달성.'] },
+            ],
+          };
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(summaryPayload) }] } }],
+      usageMetadata: { promptTokenCount: 320, candidatesTokenCount: 140 },
+    }));
+  });
+
+  await new Promise((resolve) => mockGemini.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockGemini.address().port;
+
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GEMINI_API_BASE_URL: process.env.GEMINI_API_BASE_URL,
+    GEMINI_MODEL: process.env.GEMINI_MODEL,
+    GEMINI_FALLBACK_MODEL: process.env.GEMINI_FALLBACK_MODEL,
+    GEMINI_DAILY_USER_LIMIT: process.env.GEMINI_DAILY_USER_LIMIT,
+  };
+
+  process.env.GEMINI_API_KEY = 'test-secret-gemini-key';
+  process.env.GEMINI_API_BASE_URL = `http://127.0.0.1:${mockPort}/v1beta/models`;
+  process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+  process.env.GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+  process.env.GEMINI_DAILY_USER_LIMIT = '10';
+  resetSummaryRuntimeState();
+
+  try {
+    // Upload a structured PDF for Alice
+    const pdfBuf = buildSamplePdfBuffer({
+      title: 'Paged Memory for High-Throughput LLM Serving',
+      pages: [
+        '1. Introduction\nKV cache fragmentation severely limits serving throughput in autoregressive models.',
+        '2. Proposed Method\nWe divide KV cache into fixed blocks using a virtual memory block table.\n3. Conclusion\nOur system achieves 3.1x throughput gain.',
+      ],
+    });
+    const up = await ctx.uploadPdf(aliceToken, pdfBuf, 'paged-summary-test.pdf');
+    assert.equal(up.status, 201);
+    const pid = up.json.paper.id;
+    await ctx.waitForPaperStatus(aliceToken, pid, 'READY');
+
+    // 1. Rule R2: Bob cannot GET or POST summary for Alice's paper
+    const bobGet = await ctx.apiFetch(`/api/papers/${pid}/summary?lang=vi`, { token: bobToken });
+    assert.equal(bobGet.status, 403);
+    const bobPost = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: bobToken,
+      body: { language: 'vi' },
+    });
+    assert.equal(bobPost.status, 403);
+
+    // 2. First GET returns null cache + quota info (0 Gemini calls)
+    const initialGet = await ctx.apiFetch(`/api/papers/${pid}/summary?lang=vi`, { token: aliceToken });
+    assert.equal(initialGet.status, 200);
+    assert.equal(initialGet.json.summary, null);
+    assert.equal(initialGet.json.cached, false);
+    assert.equal(initialGet.json.quota.geminiConfigured, true);
+    assert.equal(geminiCallCount, 0);
+
+    // 3. Generate Vietnamese summary -> calls Gemini once, sends key via header (NOT URL query!)
+    const genVi = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'vi' },
+    });
+    assert.equal(genVi.status, 200);
+    assert.equal(genVi.json.cached, false);
+    assert.equal(genVi.json.fallback, false);
+    assert.equal(genVi.json.summary.provider, 'gemini');
+    assert.equal(genVi.json.summary.language, 'vi');
+    assert.equal(genVi.json.summary.sections.length, 3);
+    assert.equal(genVi.json.summary.inputTokens, 320);
+    assert.equal(genVi.json.summary.outputTokens, 140);
+    assert.equal(geminiCallCount, 1);
+    assert.equal(lastApiKeyHeader, 'test-secret-gemini-key');
+    assert.doesNotMatch(lastRequestUrl, /test-secret-gemini-key/);
+
+    // 4. Persistent PostgreSQL cache hit -> 0 additional Gemini calls
+    const cachedVi = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'vi' },
+    });
+    assert.equal(cachedVi.status, 200);
+    assert.equal(cachedVi.json.cached, true);
+    assert.equal(geminiCallCount, 1);
+
+    // 5. Single-flight deduplication: 2 simultaneous EN summary requests trigger ONLY 1 Gemini call
+    const [en1, en2] = await Promise.all([
+      ctx.apiFetch(`/api/papers/${pid}/summary`, { method: 'POST', token: aliceToken, body: { language: 'en' } }),
+      ctx.apiFetch(`/api/papers/${pid}/summary`, { method: 'POST', token: aliceToken, body: { language: 'en' } }),
+    ]);
+    assert.equal(en1.status, 200);
+    assert.equal(en2.status, 200);
+    assert.equal(en1.json.summary.language, 'en');
+    assert.equal(geminiCallCount, 2);
+
+    // 6. Primary model 429 -> automatically falls back to gemini-2.5-flash-lite and succeeds
+    mockMode = 'primary_429';
+    modelsHit.length = 0;
+    const genKoFallbackModel = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'ko' },
+    });
+    assert.equal(genKoFallbackModel.status, 200);
+    assert.equal(genKoFallbackModel.json.fallback, false);
+    assert.equal(genKoFallbackModel.json.summary.model, 'gemini-2.5-flash-lite');
+    assert.deepEqual(modelsHit, ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+
+    // 7. All models 429 -> opens Circuit Breaker + returns extractive fallback cleanly (never crashes!)
+    mockMode = 'all_429';
+    const beforeCalls = geminiCallCount;
+    const exhausted = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'ko', force: true },
+    });
+    assert.equal(exhausted.status, 200);
+    assert.equal(exhausted.json.fallback, true);
+    assert.equal(exhausted.json.warningCode, 'LLM_QUOTA_EXHAUSTED');
+    assert.equal(exhausted.json.summary.provider, 'extractive-fallback');
+    assert.ok(exhausted.json.summary.sections.length >= 1);
+    assert.ok(exhausted.json.quota.cooldownSeconds > 0);
+    assert.equal(geminiCallCount, beforeCalls + 2);
+
+    // During active cooldown, next request skips Gemini completely (0 extra calls) and strict returns 429
+    const duringCooldown = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'en', force: true },
+    });
+    assert.equal(duringCooldown.status, 200);
+    assert.equal(duringCooldown.json.fallback, true);
+    assert.equal(duringCooldown.json.warningCode, 'LLM_QUOTA_EXHAUSTED');
+    assert.equal(geminiCallCount, beforeCalls + 2);
+
+    const strictCooldown = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'en', force: true, strict: true },
+    });
+    assert.equal(strictCooldown.status, 429);
+    assert.equal(strictCooldown.json.code, 'LLM_QUOTA_EXHAUSTED');
+
+    // 8. Per-user daily limit guard: cached summary STILL works, new forced generation blocked cleanly
+    resetSummaryRuntimeState();
+    mockMode = 'ok';
+    process.env.GEMINI_DAILY_USER_LIMIT = '1'; // Alice already used 3 today
+
+    const cachedStillWorks = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'vi' },
+    });
+    assert.equal(cachedStillWorks.status, 200);
+    assert.equal(cachedStillWorks.json.cached, true);
+
+    const dailyLimitHit = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'vi', force: true },
+    });
+    assert.equal(dailyLimitHit.status, 200);
+    assert.equal(dailyLimitHit.json.fallback, true);
+    assert.equal(dailyLimitHit.json.warningCode, 'LLM_DAILY_LIMIT_EXCEEDED');
+    assert.equal(geminiCallCount, beforeCalls + 2); // Still 0 new Gemini calls!
+
+    const strictDaily = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
+      method: 'POST',
+      token: aliceToken,
+      body: { language: 'vi', force: true, strict: true },
+    });
+    assert.equal(strictDaily.status, 429);
+    assert.equal(strictDaily.json.code, 'LLM_DAILY_LIMIT_EXCEEDED');
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetSummaryRuntimeState();
+    await new Promise((resolve) => mockGemini.close(resolve));
   }
 });

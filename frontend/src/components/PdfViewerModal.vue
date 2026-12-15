@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { api, ApiError } from '../services/api';
 import { useI18n } from '../composables/useI18n';
-import type { Paper } from '../types';
+import type { LlmQuotaInfo, Paper, PaperSummary } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -18,16 +18,152 @@ const emit = defineEmits<{
   progressUpdated: [currentPage: number, totalPages: number];
 }>();
 
-const { t, formatApiError } = useI18n();
+const { lang, langOptions, t, formatApiError } = useI18n();
 const canvasRef = ref<HTMLCanvasElement | null>(null);
+const canvasPaneRef = ref<HTMLElement | null>(null);
 const loading = ref(true);
 const errorMsg = ref('');
 const currentPage = ref(Math.max(1, props.paper.reading?.currentPage || 1));
 const totalPages = ref(1);
-const scale = ref(1.25);
+const scale = ref(1.0);
+
+// Split summary panel state
+const showSummary = ref(true);
+const readerBodyRef = ref<HTMLElement | null>(null);
+const pdfPanePercent = ref(56);
+const isResizing = ref(false);
+
+const summaryLoading = ref(false);
+const summaryData = ref<PaperSummary | null>(null);
+const summaryCached = ref(false);
+const summaryFallback = ref(false);
+const summaryWarningCode = ref<string | null>(null);
+const summaryError = ref('');
+const summaryHasContent = ref(true);
+const summaryQuota = ref<LlmQuotaInfo | null>(null);
+const collapsedSections = ref<Record<number, boolean>>({});
+const copiedSummary = ref(false);
+
+const activeLangLabel = computed(
+  () => langOptions.find((o) => o.code === lang.value)?.label || lang.value.toUpperCase()
+);
 
 let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let saveTimer: number | null = null;
+let summaryRequestSeq = 0;
+
+function startReaderResize(e: PointerEvent) {
+  if (!readerBodyRef.value) return;
+  e.preventDefault();
+  isResizing.value = true;
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+
+  const onMove = (ev: PointerEvent) => {
+    if (!readerBodyRef.value) return;
+    const rect = readerBodyRef.value.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const minPct = Math.max(30, (340 / rect.width) * 100);
+    const maxPct = Math.min(70, ((rect.width - 340) / rect.width) * 100);
+    const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+    pdfPanePercent.value =
+      Math.round(Math.max(minPct, Math.min(Math.max(minPct, maxPct), pct)) * 10) / 10;
+  };
+
+  const onUp = () => {
+    isResizing.value = false;
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+function resetReaderResize() {
+  pdfPanePercent.value = 56;
+}
+
+function toggleSection(idx: number) {
+  collapsedSections.value = {
+    ...collapsedSections.value,
+    [idx]: !collapsedSections.value[idx],
+  };
+}
+
+async function loadOrGenerateSummary(force = false) {
+  const reqId = ++summaryRequestSeq;
+  const targetLang = lang.value;
+  summaryLoading.value = true;
+  summaryError.value = '';
+  summaryWarningCode.value = null;
+
+  try {
+    if (!force) {
+      // First check PostgreSQL cache (0 tokens spent)
+      const cachedRes = await api.getPaperSummary(props.paper.id, targetLang);
+      if (reqId !== summaryRequestSeq) return;
+      summaryQuota.value = cachedRes.quota;
+      summaryHasContent.value = cachedRes.hasContent !== false;
+
+      if (cachedRes.summary) {
+        summaryData.value = cachedRes.summary;
+        summaryCached.value = true;
+        summaryFallback.value = false;
+        collapsedSections.value = {};
+        return;
+      }
+
+      if (cachedRes.hasContent === false) {
+        summaryData.value = null;
+        return;
+      }
+    }
+
+    const genRes = await api.generatePaperSummary(props.paper.id, {
+      language: targetLang,
+      force,
+    });
+    if (reqId !== summaryRequestSeq) return;
+    summaryData.value = genRes.summary;
+    summaryCached.value = genRes.cached;
+    summaryFallback.value = genRes.fallback;
+    summaryWarningCode.value = genRes.warningCode;
+    summaryQuota.value = genRes.quota;
+    collapsedSections.value = {};
+  } catch (err) {
+    if (reqId !== summaryRequestSeq) return;
+    if (err instanceof ApiError) {
+      summaryError.value = formatApiError(err.code, err.message);
+    } else {
+      summaryError.value = t('networkError');
+    }
+  } finally {
+    if (reqId === summaryRequestSeq) {
+      summaryLoading.value = false;
+    }
+  }
+}
+
+async function copySummaryMarkdown() {
+  if (!summaryData.value) return;
+  const lines = [
+    `# ${props.paper.title}`,
+    '',
+    summaryData.value.overview,
+    '',
+    ...summaryData.value.sections.flatMap((sec) => [
+      `## ${sec.heading}`,
+      ...sec.keyPoints.map((pt) => `- ${pt}`),
+      '',
+    ]),
+  ];
+  await navigator.clipboard.writeText(lines.join('\n').trim());
+  copiedSummary.value = true;
+  setTimeout(() => (copiedSummary.value = false), 1500);
+}
 
 async function renderPage(pageNum: number) {
   if (!pdfDoc || !canvasRef.value) return;
@@ -98,6 +234,17 @@ async function loadDocument() {
     totalPages.value = pdfDoc.numPages;
     const startPage = Math.max(1, Math.min(totalPages.value, currentPage.value));
     currentPage.value = startPage;
+    // Auto-fit PDF page cleanly inside the left reader pane without horizontal clipping
+    if (canvasPaneRef.value) {
+      const firstPage = await pdfDoc.getPage(startPage);
+      const baseVp = firstPage.getViewport({ scale: 1 });
+      const availWidth = Math.max(320, canvasPaneRef.value.clientWidth - 44);
+      if (baseVp.width > 0) {
+        const fitted = Math.round(Math.max(0.65, Math.min(1.25, availWidth / baseVp.width)) * 100) / 100;
+        scale.value = fitted;
+      }
+      firstPage.cleanup();
+    }
     loading.value = false;
     await renderPage(startPage);
     scheduleSaveProgress(startPage);
@@ -107,7 +254,10 @@ async function loadDocument() {
   }
 }
 
-onMounted(loadDocument);
+onMounted(() => {
+  loadDocument();
+  loadOrGenerateSummary(false);
+});
 
 onBeforeUnmount(() => {
   if (saveTimer) window.clearTimeout(saveTimer);
@@ -124,6 +274,12 @@ watch(
     loadDocument();
   }
 );
+
+watch(lang, () => {
+  if (showSummary.value) {
+    loadOrGenerateSummary(false);
+  }
+});
 </script>
 
 <template>
@@ -143,32 +299,150 @@ watch(
         <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
           {{ paper.title }}
         </div>
-        <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0">
+        <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap">
           <button class="btn btn-sm" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)">◀</button>
           <span style="font-size: 13px" data-testid="pdf-page-indicator">{{ currentPage }} / {{ totalPages }}</span>
           <button class="btn btn-sm" :disabled="currentPage >= totalPages" @click="goToPage(currentPage + 1)">▶</button>
           <button class="btn btn-sm" @click="changeScale(-0.2)">−</button>
           <span style="font-size: 12px; width: 42px; text-align: center">{{ Math.round(scale * 100) }}%</span>
           <button class="btn btn-sm" @click="changeScale(0.2)">+</button>
+          <button
+            class="btn btn-sm"
+            :class="{ 'btn-primary': showSummary }"
+            data-testid="toggle-summary-pane"
+            @click="showSummary = !showSummary"
+          >
+            {{ t('toggleSummaryPane') }}
+          </button>
           <button class="btn btn-sm" @click="downloadPdf">{{ t('downloadPdf') }}</button>
           <button class="btn btn-sm btn-primary" @click="emit('close')">✕</button>
         </div>
       </div>
 
       <div
-        style="
-          flex: 1;
-          overflow: auto;
-          background: #334155;
-          display: flex;
-          justify-content: center;
-          align-items: flex-start;
-          padding: 20px;
-        "
+        ref="readerBodyRef"
+        class="pdf-reader-body"
+        :class="{ 'summary-hidden': !showSummary }"
+        :style="{ '--pdf-pane-pct': `${pdfPanePercent}%` }"
       >
-        <div v-if="loading" style="color: #fff; padding: 40px">{{ t('loadingPdf') }}</div>
-        <div v-else-if="errorMsg" class="alert alert-error" style="max-width: 520px">{{ errorMsg }}</div>
-        <canvas v-show="!loading && !errorMsg" ref="canvasRef" style="background: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35)" />
+        <!-- LEFT: ORIGINAL PDF CANVAS -->
+        <div ref="canvasPaneRef" class="pdf-canvas-pane">
+          <div v-if="loading" style="color: #fff; padding: 40px">{{ t('loadingPdf') }}</div>
+          <div v-else-if="errorMsg" class="alert alert-error" style="max-width: 520px">{{ errorMsg }}</div>
+          <canvas
+            v-show="!loading && !errorMsg"
+            ref="canvasRef"
+            style="background: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35)"
+          />
+        </div>
+
+        <!-- MIDDLE RESIZER -->
+        <div
+          v-if="showSummary"
+          class="split-resizer"
+          :class="{ dragging: isResizing }"
+          role="separator"
+          aria-orientation="vertical"
+          :title="t('resizeSplitHint')"
+          @pointerdown="startReaderResize"
+          @dblclick="resetReaderResize"
+        />
+
+        <!-- RIGHT: SECTION-BY-SECTION SUMMARY PANE -->
+        <aside v-if="showSummary" class="pdf-summary-pane" data-testid="pdf-summary-pane">
+          <div class="pdf-summary-header">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+              <strong style="font-size: 13.5px">{{ t('summaryPaneTitle') }}</strong>
+              <span class="badge">{{ activeLangLabel }}</span>
+              <span v-if="summaryCached" class="badge badge-ready">{{ t('summaryCachedBadge') }}</span>
+              <span v-else-if="summaryFallback" class="badge badge-warning">{{ t('summaryFallbackBadge') }}</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <button v-if="summaryData" class="btn btn-sm" @click="copySummaryMarkdown">
+                {{ copiedSummary ? t('copied') : t('copy') }}
+              </button>
+              <button
+                class="btn btn-sm"
+                :disabled="summaryLoading || !summaryHasContent"
+                data-testid="regenerate-summary-btn"
+                @click="loadOrGenerateSummary(true)"
+              >
+                {{ summaryLoading ? t('refreshingMetrics') : t('summaryRegenerate') }}
+              </button>
+            </div>
+          </div>
+
+          <div class="pdf-summary-scroll">
+            <div v-if="summaryError" class="alert alert-error">
+              <span>{{ summaryError }}</span>
+            </div>
+
+            <div v-if="summaryWarningCode" class="alert alert-warning" data-testid="summary-warning-banner">
+              <span>
+                {{ t(`warn_${summaryWarningCode}`) }}
+                <template v-if="summaryQuota && summaryQuota.cooldownSeconds > 0">
+                  ({{ t('summaryCooldownPrefix') }}: {{ summaryQuota.cooldownSeconds }}s)
+                </template>
+              </span>
+            </div>
+
+            <div v-if="summaryLoading" class="card" style="text-align: center; padding: 28px 16px; color: var(--text-muted)">
+              {{ t('summaryGenerating') }}
+            </div>
+
+            <div v-else-if="!summaryHasContent" class="card" style="color: var(--text-subtle); font-size: 13px">
+              {{ t('summaryNoContent') }}
+            </div>
+
+            <template v-else-if="summaryData">
+              <div v-if="summaryData.truncated" class="alert alert-warning" style="font-size: 12px; padding: 8px 10px">
+                <span>{{ t('summaryTruncatedNote') }}</span>
+              </div>
+
+              <!-- Overview Card -->
+              <div v-if="summaryData.overview" class="card" style="padding: 12px 14px" data-testid="summary-overview">
+                <div style="font-size: 11.5px; font-weight: 700; color: var(--accent); margin-bottom: 5px; text-transform: uppercase">
+                  {{ t('summaryOverview') }}
+                </div>
+                <div style="font-size: 13px; line-height: 1.6; color: var(--text)">
+                  {{ summaryData.overview }}
+                </div>
+              </div>
+
+              <!-- Section-by-Section Cards -->
+              <div
+                v-for="(sec, idx) in summaryData.sections"
+                :key="idx"
+                class="summary-section-card"
+                data-testid="summary-section-card"
+              >
+                <button class="summary-section-head" type="button" @click="toggleSection(idx)">
+                  <span>{{ sec.heading }}</span>
+                  <span style="font-size: 11px; color: var(--text-subtle)">
+                    {{ collapsedSections[idx] ? '▸' : '▾' }}
+                  </span>
+                </button>
+                <ul v-show="!collapsedSections[idx]" class="summary-section-list">
+                  <li v-for="(pt, pIdx) in sec.keyPoints" :key="pIdx">{{ pt }}</li>
+                </ul>
+              </div>
+            </template>
+          </div>
+
+          <div class="pdf-summary-footer">
+            <span>
+              <template v-if="summaryData">
+                {{ summaryData.model }}
+                <template v-if="summaryData.inputTokens || summaryData.outputTokens">
+                  · {{ t('summaryTokensLabel') }}: {{ (summaryData.inputTokens + summaryData.outputTokens).toLocaleString() }}
+                </template>
+              </template>
+            </span>
+            <span v-if="summaryQuota" data-testid="summary-quota-footer">
+              {{ t('summaryQuotaLabel') }}: {{ summaryQuota.usedToday }} / {{ summaryQuota.dailyLimit }}
+            </span>
+          </div>
+        </aside>
       </div>
     </div>
   </div>

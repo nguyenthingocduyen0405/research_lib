@@ -7,6 +7,7 @@ import * as readingService from '../services/readingService.js';
 import * as noteService from '../services/noteService.js';
 import * as tagService from '../services/tagService.js';
 import * as relationService from '../services/relationService.js';
+import * as summaryService from '../services/summaryService.js';
 import { Errors } from '../utils/errors.js';
 
 const router = Router();
@@ -158,6 +159,28 @@ router.post('/:id/retry', async (req, res, next) => {
 router.post('/:id/enrich', async (req, res, next) => {
   try {
     const result = await paperService.refreshPaperMetrics(req.user, req.params.id);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/summary', async (req, res, next) => {
+  try {
+    const result = await summaryService.getPaperSummary(req.user, req.params.id, req.query.lang || 'ko');
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/summary', async (req, res, next) => {
+  try {
+    const result = await summaryService.generatePaperSummary(req.user, req.params.id, {
+      language: req.body?.language || req.query.lang || 'ko',
+      force: Boolean(req.body?.force),
+      strict: Boolean(req.body?.strict),
+    });
     res.json(result);
   } catch (err) {
     next(err);

@@ -8,6 +8,8 @@ import { getPaperQueue, closeQueueResources } from '../services/queueService.js'
 export async function dropAllTables() {
   await pool.query(`
     DROP TABLE IF EXISTS
+      llm_usage_logs,
+      paper_summaries,
       audit_logs,
       processing_jobs,
       paper_relations,
