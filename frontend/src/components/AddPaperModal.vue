@@ -164,17 +164,27 @@ async function submitManual() {
       <form v-if="activeTab === 'upload'" class="form-grid" @submit.prevent="submitUpload">
         <div>
           <label class="field-label">{{ t('pdfFilesLabel') }}</label>
-          <input
-            type="file"
-            accept=".pdf,application/pdf"
-            multiple
+          <label
             class="input"
-            data-testid="pdf-file-input"
-            @change="onFileChange"
-          />
-          <div v-if="selectedFiles.length" style="font-size: 12px; color: var(--text-subtle); margin-top: 4px">
-            {{ selectedFiles.map((f) => `${f.name} (${(f.size / 1024).toFixed(1)} KB)`).join(', ') }}
-          </div>
+            style="display: flex; align-items: center; gap: 10px; cursor: pointer; position: relative"
+          >
+            <input
+              type="file"
+              accept=".pdf,application/pdf"
+              multiple
+              data-testid="pdf-file-input"
+              style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden"
+              @change="onFileChange"
+            />
+            <span class="btn btn-sm" style="pointer-events: none">{{ t('choosePdfBtn') }}</span>
+            <span style="font-size: 13px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+              {{
+                selectedFiles.length
+                  ? selectedFiles.map((f) => `${f.name} (${(f.size / 1024).toFixed(1)} KB)`).join(', ')
+                  : t('noFileSelected')
+              }}
+            </span>
+          </label>
         </div>
         <template v-if="selectedFiles.length <= 1">
           <div>

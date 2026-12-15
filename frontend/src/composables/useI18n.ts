@@ -116,6 +116,8 @@ const messages: Record<Lang, Record<string, string>> = {
 
     // Upload / Import modal
     pdfFilesLabel: 'PDF 파일 선택 (파일당 최대 50MB)',
+    choosePdfBtn: '파일 선택',
+    noFileSelected: '선택된 파일 없음',
     optionalTitleLabel: '제목 (선택 — 비워두면 PDF에서 자동 추출)',
     optionalDoiLabel: 'DOI (선택)',
     optionalArxivLabel: 'arXiv ID (선택)',
@@ -340,6 +342,8 @@ const messages: Record<Lang, Record<string, string>> = {
     processingErrorPrefix: 'Processing error',
 
     pdfFilesLabel: 'PDF File(s) — max 50MB each',
+    choosePdfBtn: 'Choose File',
+    noFileSelected: 'No file selected',
     optionalTitleLabel: 'Title (optional — extracted from PDF if omitted)',
     optionalDoiLabel: 'DOI (optional)',
     optionalArxivLabel: 'arXiv ID (optional)',

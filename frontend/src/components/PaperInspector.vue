@@ -776,12 +776,21 @@ async function copyCitation() {
 
       <div style="border-top: 1px solid var(--border); padding-top: 12px" class="form-grid">
         <strong style="font-size: 13px">{{ t('uploadNewVersionTitle') }}</strong>
-        <input
-          type="file"
-          accept=".pdf,application/pdf"
+        <label
           class="input"
-          @change="(e) => (newVersionFile = (e.target as HTMLInputElement).files?.[0] || null)"
-        />
+          style="display: flex; align-items: center; gap: 10px; cursor: pointer; position: relative"
+        >
+          <input
+            type="file"
+            accept=".pdf,application/pdf"
+            style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden"
+            @change="(e) => (newVersionFile = (e.target as HTMLInputElement).files?.[0] || null)"
+          />
+          <span class="btn btn-sm" style="pointer-events: none">{{ t('choosePdfBtn') }}</span>
+          <span style="font-size: 13px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+            {{ newVersionFile ? `${newVersionFile.name} (${(newVersionFile.size / 1024).toFixed(1)} KB)` : t('noFileSelected') }}
+          </span>
+        </label>
         <input v-model="newVersionNote" class="input" :placeholder="t('changeNotePlaceholder')" />
         <div style="display: flex; justify-content: flex-end">
           <button class="btn btn-primary btn-sm" :disabled="!newVersionFile || uploadingVersion" @click="uploadVersion">
