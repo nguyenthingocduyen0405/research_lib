@@ -45,7 +45,7 @@ export async function signup({ email, password, name, preferredLanguage = 'ko' }
   if (!cleanName || cleanName.length > 80) {
     throw Errors.validation('Name is required (1-80 characters).');
   }
-  const lang = preferredLanguage === 'en' ? 'en' : 'ko';
+  const lang = ['ko', 'en', 'vi'].includes(preferredLanguage) ? preferredLanguage : 'ko';
 
   const passwordHash = await bcrypt.hash(String(password), BCRYPT_ROUNDS);
 
@@ -165,8 +165,8 @@ export async function updateMe(userId, { name, preferredLanguage, currentPasswor
 
     let nextLang = existing.preferred_language;
     if (preferredLanguage !== undefined) {
-      if (!['ko', 'en'].includes(preferredLanguage)) {
-        throw Errors.validation('Language must be "ko" or "en".');
+      if (!['ko', 'en', 'vi'].includes(preferredLanguage)) {
+        throw Errors.validation('Language must be "ko", "en", or "vi".');
       }
       nextLang = preferredLanguage;
     }

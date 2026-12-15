@@ -1,5 +1,5 @@
 export type Role = 'USER' | 'ADMIN';
-export type Lang = 'ko' | 'en';
+export type Lang = 'ko' | 'en' | 'vi';
 export type ReadingStatus = 'UNREAD' | 'READING' | 'COMPLETED';
 export type VenueRank = 'A*' | 'A' | 'B' | 'C';
 export type ProcessingStatus =

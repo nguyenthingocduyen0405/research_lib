@@ -58,7 +58,7 @@ export const openApiSpec = {
                   email: { type: 'string', format: 'email' },
                   password: { type: 'string', minLength: 8 },
                   name: { type: 'string' },
-                  preferredLanguage: { type: 'string', enum: ['ko', 'en'] },
+                  preferredLanguage: { type: 'string', enum: ['ko', 'en', 'vi'] },
                 },
               },
             },

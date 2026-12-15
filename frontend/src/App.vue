@@ -5,6 +5,7 @@ import { useI18n } from './composables/useI18n';
 import type {
   CollectionItem,
   DashboardData,
+  Lang,
   Paper,
   ReadingHistoryItem,
   TagItem,
@@ -17,7 +18,15 @@ import PaperInspector from './components/PaperInspector.vue';
 import AddPaperModal from './components/AddPaperModal.vue';
 import PdfViewerModal from './components/PdfViewerModal.vue';
 
-const { lang, t, formatApiError, setLang, toggleLang } = useI18n();
+const { lang, langOptions, t, formatApiError, setLang } = useI18n();
+
+function onLangChange(e: Event) {
+  const next = (e.target as HTMLSelectElement).value as Lang;
+  setLang(next);
+  if (user.value) {
+    api.updateMe({ preferredLanguage: next }).catch(() => {});
+  }
+}
 
 // Theme state
 const theme = ref<'light' | 'dark'>((localStorage.getItem('researchhub_theme') as 'light' | 'dark') || 'light');
@@ -492,7 +501,18 @@ onMounted(async () => {
         <button class="btn btn-sm" @click="toggleTheme" :title="theme === 'light' ? t('darkMode') : t('lightMode')">
           {{ theme === 'light' ? '☾' : '☀' }}
         </button>
-        <button class="btn btn-sm" @click="toggleLang">{{ lang === 'ko' ? 'EN' : '한국어' }}</button>
+        <select
+          class="select"
+          style="width: auto; padding: 4px 8px; font-size: 12.5px"
+          aria-label="Language"
+          data-testid="lang-select"
+          :value="lang"
+          @change="onLangChange"
+        >
+          <option v-for="opt in langOptions" :key="opt.code" :value="opt.code">
+            {{ opt.label }}
+          </option>
+        </select>
         <span style="font-size: 13px; color: var(--text-muted)" data-testid="user-name">{{ user.name }}</span>
         <button class="btn btn-sm" @click="handleLogout">{{ t('logout') }}</button>
       </div>

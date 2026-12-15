@@ -7,10 +7,23 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   name TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'USER' CHECK (role IN ('USER', 'ADMIN')),
-  preferred_language TEXT NOT NULL DEFAULT 'ko' CHECK (preferred_language IN ('ko', 'en')),
+  preferred_language TEXT NOT NULL DEFAULT 'ko' CHECK (preferred_language IN ('ko', 'en', 'vi')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Non-destructive constraint update for existing deployments to support ko, en, vi
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'users_preferred_language_check'
+  ) THEN
+    ALTER TABLE users DROP CONSTRAINT users_preferred_language_check;
+  END IF;
+  ALTER TABLE users
+    ADD CONSTRAINT users_preferred_language_check
+    CHECK (preferred_language IN ('ko', 'en', 'vi'));
+END $$;
 
 CREATE TABLE IF NOT EXISTS storage_quotas (
   user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

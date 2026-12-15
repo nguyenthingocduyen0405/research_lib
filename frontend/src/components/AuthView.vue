@@ -2,13 +2,13 @@
 import { ref } from 'vue';
 import { api, ApiError, setToken } from '../services/api';
 import { useI18n } from '../composables/useI18n';
-import type { User } from '../types';
+import type { Lang, User } from '../types';
 
 const emit = defineEmits<{
   authenticated: [user: User];
 }>();
 
-const { lang, t, formatApiError, toggleLang } = useI18n();
+const { lang, langOptions, t, formatApiError, setLang } = useI18n();
 const mode = ref<'login' | 'signup'>('login');
 const email = ref('');
 const password = ref('');
@@ -60,7 +60,18 @@ function fillDemo() {
             <div style="font-size: 12px; font-weight: 400; color: var(--text-subtle)">{{ t('appSubtitle') }}</div>
           </div>
         </div>
-        <button class="btn btn-sm" type="button" @click="toggleLang">{{ lang === 'ko' ? 'EN' : '한국어' }}</button>
+        <select
+          class="select"
+          style="width: auto; padding: 4px 8px; font-size: 12.5px"
+          aria-label="Language"
+          data-testid="auth-lang-select"
+          :value="lang"
+          @change="(e) => setLang((e.target as HTMLSelectElement).value as Lang)"
+        >
+          <option v-for="opt in langOptions" :key="opt.code" :value="opt.code">
+            {{ opt.label }}
+          </option>
+        </select>
       </div>
 
       <div class="tabs" style="margin-bottom: 16px">

@@ -2,7 +2,13 @@ import { ref } from 'vue';
 import type { Lang } from '../types';
 
 const savedLang = (localStorage.getItem('researchhub_lang') as Lang | null) || 'ko';
-const currentLang = ref<Lang>(savedLang === 'en' ? 'en' : 'ko');
+const currentLang = ref<Lang>(['ko', 'en', 'vi'].includes(savedLang) ? savedLang : 'ko');
+
+export const LANG_OPTIONS: { code: Lang; label: string }[] = [
+  { code: 'ko', label: '한국어' },
+  { code: 'en', label: 'English' },
+  { code: 'vi', label: 'Tiếng Việt' },
+];
 
 const messages: Record<Lang, Record<string, string>> = {
   ko: {
@@ -465,6 +471,252 @@ const messages: Record<Lang, Record<string, string>> = {
     msgImportedPaper: 'Paper metadata imported.',
     msgCreatedPaper: 'Paper created.',
   },
+  vi: {
+    appTitle: 'ResearchHub',
+    appSubtitle: 'Hệ thống quản lý tài liệu nghiên cứu cá nhân',
+    loadingApp: 'Đang tải ResearchHub...',
+    login: 'Đăng nhập',
+    signup: 'Đăng ký',
+    logout: 'Đăng xuất',
+    email: 'Email',
+    password: 'Mật khẩu',
+    name: 'Họ và tên',
+    demoBtn: 'Điền tài khoản mẫu',
+    demoAccountHint: 'Tài khoản mẫu: alice@researchhub.dev / research1234!',
+    networkError: 'Lỗi kết nối mạng. Vui lòng kiểm tra máy chủ API.',
+    dashboard: 'Tổng quan',
+    allPapers: 'Tất cả bài báo',
+    favorites: 'Yêu thích',
+    unread: 'Chưa đọc',
+    reading: 'Đang đọc',
+    completed: 'Đã đọc xong',
+    readingHistory: 'Lịch sử đọc',
+    trash: 'Thùng rác',
+    collections: 'Bộ sưu tập',
+    tags: 'Thẻ (Tags)',
+    storage: 'Dung lượng lưu trữ',
+    searchPlaceholder: 'Tìm tiêu đề, tác giả, tóm tắt, từ khóa, nội dung PDF...',
+    uploadPdf: 'Tải lên PDF',
+    importDoi: 'Nhập DOI / arXiv',
+    manualEntry: 'Nhập thủ công',
+    addPaper: 'Thêm bài báo',
+    addPaperTitle: 'Thêm tài liệu nghiên cứu',
+    totalPapers: 'Tổng bài báo',
+    totalNotes: 'Ghi chú nghiên cứu',
+    recentAdded: 'Thêm gần đây',
+    recentRead: 'Đọc gần đây',
+    byCollection: 'Bài báo theo bộ sưu tập',
+    readingActivity: 'Hoạt động đọc 14 ngày qua',
+    noReadingActivity: 'Chưa có hoạt động đọc nào trong 14 ngày qua.',
+    noReadingHistory: 'Chưa có lịch sử đọc.',
+    loadingDashboard: 'Đang tải bảng tổng quan...',
+    overview: 'Siêu dữ liệu',
+    readingTab: 'Tiến độ đọc',
+    notesTab: 'Ghi chú',
+    relationsTab: 'Bài liên quan',
+    versionsTab: 'Phiên bản',
+    citationsTab: 'Trích dẫn',
+    openPdf: 'Xem PDF',
+    downloadPdf: 'Tải xuống',
+    view: 'Xem',
+    save: 'Lưu',
+    saving: 'Đang lưu...',
+    cancel: 'Hủy',
+    delete: 'Xóa',
+    restore: 'Khôi phục',
+    permanentDelete: 'Xóa vĩnh viễn',
+    retry: 'Thử lại',
+    reloadLatest: 'Tải bản mới nhất',
+    exportSelected: 'Xuất trích dẫn đã chọn',
+    copy: 'Sao chép',
+    copied: 'Đã sao chép!',
+    add: 'Thêm',
+    tagAction: 'Gắn thẻ',
+    edit: 'Chỉnh sửa',
+    preview: 'Xem trước',
+    prev: 'Trước',
+    next: 'Sau',
+    pageWord: 'Trang',
+    pagesUnit: 'trang',
+    newCollection: 'Bộ sưu tập mới',
+    editCollection: 'Sửa bộ sưu tập',
+    collectionName: 'Tên bộ sưu tập *',
+    parentCollection: 'Bộ sưu tập cha',
+    rootNone: 'Không có (Cấp cao nhất)',
+    description: 'Mô tả',
+    color: 'Màu sắc',
+    newTag: 'Thẻ mới',
+    tagPlaceholder: 'VD: KV-Cache',
+    newNote: 'Ghi chú mới',
+    noPapers: 'Không có bài báo nào khớp với bộ lọc.',
+    selectPaperHint: 'Chọn một bài báo trong danh sách để xem thông tin chi tiết, tiến độ đọc và ghi chú.',
+    sortNewest: 'Mới thêm nhất',
+    sortUpdated: 'Cập nhật gần nhất',
+    sortYearDesc: 'Năm xuất bản mới nhất',
+    sortTitleAsc: 'Tiêu đề (A-Z)',
+    sortRelevance: 'Độ liên quan tìm kiếm',
+    sortLastRead: 'Đọc gần đây nhất',
+    sortCitationsDesc: 'Nhiều trích dẫn nhất',
+    sortImpactDesc: 'Chỉ số ảnh hưởng (2yr-IF)',
+    sortRankDesc: 'Hạng hội nghị cao nhất',
+    yearPlaceholder: 'Năm',
+    venueRankAll: 'Tất cả hạng',
+    venueRankUnranked: 'Chưa phân hạng',
+    venueRankLabel: 'Hạng hội nghị / tạp chí',
+    citationsLabel: 'Trích dẫn',
+    citationsTotalLabel: 'Tổng trích dẫn',
+    venueIf2yrLabel: 'Trích dẫn TB 2 năm (2yr-IF)',
+    venueIfShort: '2yr-IF',
+    academicMetricsTitle: 'Chỉ số học thuật (OpenAlex · CORE)',
+    refreshMetrics: 'Làm mới chỉ số',
+    refreshingMetrics: 'Đang tra cứu...',
+    metricsNoData: 'Chưa có chỉ số học thuật. Nhấn "Làm mới chỉ số" để tra cứu từ OpenAlex & CORE.',
+    byVenueRank: 'Phân bố hạng hội nghị / tạp chí (CORE)',
+    msgMetricsEnriched: 'Đã cập nhật chỉ số học thuật từ OpenAlex & CORE.',
+    msgMetricsNotFound: 'Không tìm thấy bài khớp trên OpenAlex (không tự tạo chỉ số giả).',
+    apiDocs: 'Tài liệu API',
+    darkMode: 'Chế độ tối',
+    lightMode: 'Chế độ sáng',
+    versionConflictHint: 'Mục này đã được chỉnh sửa ở phiên khác. Hãy tải bản mới nhất trước khi lưu.',
+
+    // Paper fields
+    unknownAuthors: 'Chưa rõ tác giả',
+    fieldTitle: 'Tiêu đề',
+    fieldTitleReq: 'Tiêu đề *',
+    fieldAuthors: 'Tác giả (cách nhau bằng dấu phẩy)',
+    fieldYear: 'Năm xuất bản',
+    fieldVenue: 'Hội nghị / Tạp chí',
+    fieldDoi: 'DOI',
+    fieldArxiv: 'arXiv ID',
+    fieldKeywords: 'Từ khóa (cách nhau bằng dấu phẩy)',
+    fieldSourceUrl: 'Đường dẫn nguồn',
+    fieldAbstract: 'Tóm tắt (Abstract)',
+    fieldCollectionOpt: 'Bộ sưu tập (tùy chọn)',
+    noneOption: 'Không chọn',
+    addToCollectionOpt: 'Thêm vào bộ sưu tập...',
+    addTagPlaceholder: 'Nhập tên thẻ...',
+    processingErrorPrefix: 'Lỗi xử lý',
+
+    // Upload / Import modal
+    pdfFilesLabel: 'Chọn tệp PDF (tối đa 50MB mỗi tệp)',
+    choosePdfBtn: 'Chọn tệp',
+    noFileSelected: 'Chưa chọn tệp nào',
+    optionalTitleLabel: 'Tiêu đề (tùy chọn — tự động trích xuất từ PDF nếu để trống)',
+    optionalDoiLabel: 'DOI (tùy chọn)',
+    optionalArxivLabel: 'arXiv ID (tùy chọn)',
+    uploading: 'Đang tải lên...',
+    uploadAndProcess: 'Tải lên & Xử lý',
+    fetching: 'Đang tra cứu...',
+    importMetadataBtn: 'Nhập siêu dữ liệu',
+    createPaperBtn: 'Tạo bài báo',
+    importHintCrossref: 'Lấy siêu dữ liệu chính thống từ Crossref API. Bài nhập sẽ ở trạng thái Chỉ siêu dữ liệu cho tới khi đính kèm PDF.',
+    importHintArxiv: 'Lấy siêu dữ liệu chính thống từ arXiv API. Bài nhập sẽ ở trạng thái Chỉ siêu dữ liệu cho tới khi đính kèm PDF.',
+    errSelectPdf: 'Vui lòng chọn ít nhất một tệp PDF.',
+    errEnterId: 'Vui lòng nhập DOI hoặc arXiv ID.',
+    errTitleReq: 'Vui lòng nhập tiêu đề bài báo.',
+    errUploadFailed: 'Tải lên thất bại.',
+    errImportFailed: 'Nhập siêu dữ liệu thất bại.',
+    errCreateFailed: 'Tạo bài báo thất bại.',
+
+    // Reading tab
+    readingStatusLabel: 'Trạng thái đọc',
+    currentPageLabel: 'Trang hiện tại',
+    totalPagesLabel: 'Tổng số trang',
+    progressLabel: 'Tiến độ',
+    lastReadLabel: 'Lần đọc gần nhất',
+    neverRead: 'Chưa đọc',
+
+    // Notes tab
+    noNotesYet: 'Chưa có ghi chú nào. Nhấn "+ Ghi chú mới" để bắt đầu ghi chú nghiên cứu có cấu trúc.',
+    noteProblem: 'Vấn đề nghiên cứu',
+    noteMotivation: 'Động lực nghiên cứu',
+    noteMethod: 'Phương pháp đề xuất',
+    noteContributions: 'Đóng góp chính',
+    noteResults: 'Kết quả thực nghiệm',
+    noteLimitations: 'Hạn chế',
+    noteFutureWork: 'Hướng phát triển',
+    noteIdeas: 'Ý tưởng nghiên cứu',
+    noteMarkdownLabel: 'Ghi chú tự do (Markdown)',
+    noteMarkdownPlaceholder: 'Viết ghi chú nghiên cứu chi tiết bằng Markdown...',
+
+    // Relations tab
+    noRelationsYet: 'Chưa có bài báo liên kết nào.',
+    linkRelatedTitle: 'Liên kết bài báo liên quan',
+    selectTargetPaper: 'Chọn bài báo cần liên kết...',
+    relationReasonPlaceholder: 'Ghi chú lý do hai bài báo liên quan với nhau...',
+    linkPaperBtn: 'Thêm liên kết',
+    relRelated: 'LIÊN QUAN',
+    relExtends: 'MỞ RỘNG',
+    relCites: 'TRÍCH DẪN',
+    relContradicts: 'PHẢN BIỆN',
+    relSurveys: 'TỔNG QUAN',
+
+    // Versions tab
+    noVersionsYet: 'Chưa có phiên bản PDF nào. Hãy tải lên tệp PDF đầu tiên bên dưới.',
+    currentBadge: 'HIỆN TẠI',
+    uploadNewVersionTitle: 'Tải lên phiên bản PDF mới',
+    changeNotePlaceholder: 'Ghi chú thay đổi (VD: Bản chỉnh sửa camera-ready)',
+    uploadVersionBtn: 'Tải phiên bản mới',
+
+    // PDF Viewer
+    loadingPdf: 'Đang tải tài liệu PDF...',
+    errRenderPdf: 'Không thể hiển thị tài liệu PDF.',
+    errDownloadPdf: 'Tải xuống PDF thất bại.',
+
+    // Status display
+    status_METADATA_ONLY: 'Chỉ siêu dữ liệu',
+    status_UPLOADING: 'Đang tải lên',
+    status_PENDING: 'Chờ xử lý',
+    status_PROCESSING: 'Đang xử lý',
+    status_READY: 'Sẵn sàng',
+    status_FAILED: 'Xử lý lỗi',
+    status_CANCELED: 'Đã hủy',
+    read_UNREAD: 'Chưa đọc',
+    read_READING: 'Đang đọc',
+    read_COMPLETED: 'Đã đọc xong',
+
+    // Notifications
+    msgMetaSaved: 'Đã lưu siêu dữ liệu.',
+    msgReadingSaved: 'Đã lưu tiến độ đọc.',
+    msgNoteCreated: 'Đã tạo ghi chú nghiên cứu mới.',
+    msgNoteSaved: 'Đã lưu ghi chú nghiên cứu.',
+    msgNoteDeleted: 'Đã xóa ghi chú.',
+    msgRelationAdded: 'Đã thêm liên kết bài báo.',
+    msgVersionUploaded: 'Đã tải lên phiên bản PDF mới và đưa vào hàng đợi xử lý.',
+    msgRetryQueued: 'Đã đưa bài báo vào hàng đợi xử lý lại.',
+    msgMovedToTrash: 'Đã chuyển bài báo vào thùng rác.',
+    msgRestored: 'Đã khôi phục bài báo từ thùng rác.',
+    msgPermDeleted: 'Đã xóa vĩnh viễn bài báo và thu hồi dung lượng lưu trữ.',
+    msgCollectionUpdated: 'Đã cập nhật bộ sưu tập.',
+    msgCollectionCreated: 'Đã tạo bộ sưu tập mới.',
+    msgCollectionDeleted: 'Đã xóa bộ sưu tập.',
+    msgTagCreated: 'Đã tạo thẻ mới.',
+    msgUploadedQueued: 'Đã tải lên bài báo và bắt đầu xử lý ngầm.',
+    msgImportedPaper: 'Đã nhập siêu dữ liệu bài báo.',
+    msgCreatedPaper: 'Đã tạo bài báo mới.',
+
+    // Localized API error codes
+    err_VALIDATION: 'Dữ liệu nhập chưa hợp lệ. Vui lòng kiểm tra các trường bắt buộc.',
+    err_INVALID_PDF: 'Tệp không phải PDF hợp lệ. Không thể tải lên tệp lỗi hoặc giả mạo.',
+    err_FILE_TOO_LARGE: 'Tệp vượt quá giới hạn dung lượng tối đa (50MB).',
+    err_UNAUTHENTICATED: 'Vui lòng đăng nhập để tiếp tục.',
+    err_TOKEN_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+    err_INVALID_CREDENTIALS: 'Email hoặc mật khẩu không chính xác.',
+    err_FORBIDDEN: 'Bạn không có quyền truy cập hoặc chỉnh sửa tài liệu này.',
+    err_NOT_FOUND: 'Không tìm thấy tài liệu yêu cầu.',
+    err_DUPLICATE_EMAIL: 'Địa chỉ email này đã được đăng ký.',
+    err_DUPLICATE_PAPER: 'Bài báo này (trùng DOI, arXiv ID hoặc tệp PDF) đã có trong thư viện của bạn.',
+    err_QUOTA_EXCEEDED: 'Vượt quá hạn mức dung lượng lưu trữ của tài khoản.',
+    err_VERSION_CONFLICT: 'Dữ liệu đã bị sửa đổi ở phiên khác. Vui lòng tải bản mới nhất trước khi lưu.',
+    err_INVALID_STATE_TRANSITION: 'Không thể thực hiện thao tác này ở trạng thái hiện tại.',
+    err_COLLECTION_CYCLE: 'Không thể di chuyển bộ sưu tập vào chính nó hoặc vào bộ sưu tập con của nó.',
+    err_DUPLICATE_COLLECTION: 'Đã tồn tại bộ sưu tập cùng tên ở cấp này.',
+    err_DUPLICATE_TAG: 'Thẻ cùng tên đã tồn tại.',
+    err_DUPLICATE_RELATION: 'Hai bài báo này đã được liên kết trước đó.',
+    err_RATE_LIMITED: 'Bạn gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
+    err_EXTERNAL_LOOKUP_FAILED: 'Không thể tra cứu API học thuật (Crossref/arXiv). Vui lòng nhập thủ công.',
+    err_INTERNAL: 'Đã xảy ra lỗi hệ thống nội bộ.',
+  },
 };
 
 export function useI18n() {
@@ -473,19 +725,24 @@ export function useI18n() {
   }
   const t = (key: string): string => messages[currentLang.value][key] || key;
   const formatApiError = (code: string, fallbackMessage: string): string => {
-    if (currentLang.value === 'ko') {
-      const localized = messages.ko[`err_${code}`];
+    if (currentLang.value === 'ko' || currentLang.value === 'vi') {
+      const localized = messages[currentLang.value][`err_${code}`];
       if (localized) return `[${code}] ${localized}`;
     }
     return `[${code}] ${fallbackMessage}`;
   };
   const setLang = (lang: Lang) => {
-    currentLang.value = lang;
-    localStorage.setItem('researchhub_lang', lang);
+    const safe: Lang = ['ko', 'en', 'vi'].includes(lang) ? lang : 'ko';
+    currentLang.value = safe;
+    localStorage.setItem('researchhub_lang', safe);
     if (typeof document !== 'undefined') {
-      document.documentElement.lang = lang;
+      document.documentElement.lang = safe;
     }
   };
-  const toggleLang = () => setLang(currentLang.value === 'ko' ? 'en' : 'ko');
-  return { lang: currentLang, t, formatApiError, setLang, toggleLang };
+  const toggleLang = () => {
+    const order: Lang[] = ['ko', 'en', 'vi'];
+    const next = order[(order.indexOf(currentLang.value) + 1) % order.length];
+    setLang(next);
+  };
+  return { lang: currentLang, langOptions: LANG_OPTIONS, t, formatApiError, setLang, toggleLang };
 }
