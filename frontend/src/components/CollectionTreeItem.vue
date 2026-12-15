@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import type { CollectionItem } from '../types';
+import { useI18n } from '../composables/useI18n';
+
+const { t } = useI18n();
 
 defineProps<{
   node: CollectionItem;
@@ -38,7 +41,8 @@ const emit = defineEmits<{
         <button
           class="btn btn-ghost btn-sm"
           style="padding: 1px 4px; font-size: 11px"
-          title="Edit collection"
+          data-testid="edit-collection-btn"
+          :title="t('editCollection')"
           @click.stop="emit('edit', node)"
         >
           ✎

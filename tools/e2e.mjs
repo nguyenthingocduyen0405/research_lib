@@ -147,7 +147,7 @@ async function main() {
 
     // 7. Collection cycle prevention (R8) in UI
     // Edit root "Systems Research" and try to set its parent to child "Operating Systems"
-    const editBtn = page.locator('.sidebar .nav-item:has-text("Systems Research") button[title="Edit collection"]');
+    const editBtn = page.locator('.sidebar .nav-item:has-text("Systems Research") [data-testid="edit-collection-btn"]');
     await editBtn.click();
     await page.waitForSelector('[data-testid="collection-parent-select"]');
     const childOptValue = await page.evaluate(() => {
@@ -197,7 +197,7 @@ async function main() {
     await page.click('[data-testid="tab-citations"]');
     await page.waitForSelector('[data-testid="citation-output"]');
     // Toggle dark mode
-    await page.locator('.topbar button[title="Dark Mode"]').click();
+    await page.locator('.topbar button[title="Dark Mode"], .topbar button[title="다크 모드"]').click();
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(evidenceDir, '09-dark-mode-citations.png') });
     record('E2E-9', 'Dark mode theme and BibTeX/RIS citation export view', 'PASS');

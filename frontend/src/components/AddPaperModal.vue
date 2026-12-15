@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { api, ApiError } from '../services/api';
+import { useI18n } from '../composables/useI18n';
 import type { CollectionItem, Paper } from '../types';
 
 const props = defineProps<{
@@ -13,6 +14,7 @@ const emit = defineEmits<{
   added: [paper: Paper | null, message: string];
 }>();
 
+const { t } = useI18n();
 const activeTab = ref<'upload' | 'import' | 'manual'>(props.initialTab || 'upload');
 const selectedFiles = ref<File[]>([]);
 const collectionId = ref<string>('');
@@ -47,7 +49,7 @@ function onFileChange(e: Event) {
 
 async function submitUpload() {
   if (selectedFiles.value.length === 0) {
-    errorMsg.value = 'Please select one or more PDF files.';
+    errorMsg.value = t('errSelectPdf');
     return;
   }
   loading.value = true;
@@ -67,11 +69,11 @@ async function submitUpload() {
     const first = res.paper || res.items?.[0] || null;
     const failedNote =
       res.failed && res.failed.length > 0
-        ? ` (${res.failed.length} skipped: ${res.failed.map((f) => `${f.filename}: ${f.code}`).join(', ')})`
+        ? ` (${res.failed.map((f) => `${f.filename}: ${f.code}`).join(', ')})`
         : '';
-    emit('added', first, `Uploaded ${res.items?.length || 1} paper(s). Processing queued.${failedNote}`);
+    emit('added', first, `${t('msgUploadedQueued')}${failedNote}`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Upload failed.';
+    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errUploadFailed');
   } finally {
     loading.value = false;
   }
@@ -79,7 +81,7 @@ async function submitUpload() {
 
 async function submitImport() {
   if (!identifier.value.trim()) {
-    errorMsg.value = 'Please enter a DOI or arXiv ID.';
+    errorMsg.value = t('errEnterId');
     return;
   }
   loading.value = true;
@@ -90,9 +92,9 @@ async function submitImport() {
         ? { doi: identifier.value.trim(), collectionId: collectionId.value ? Number(collectionId.value) : null }
         : { arxivId: identifier.value.trim(), collectionId: collectionId.value ? Number(collectionId.value) : null };
     const res = await api.importPaper(body);
-    emit('added', res.paper, `Imported "${res.paper.title}".`);
+    emit('added', res.paper, `${t('msgImportedPaper')} "${res.paper.title}"`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Import failed.';
+    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errImportFailed');
   } finally {
     loading.value = false;
   }
@@ -100,7 +102,7 @@ async function submitImport() {
 
 async function submitManual() {
   if (!manualTitle.value.trim()) {
-    errorMsg.value = 'Title is required.';
+    errorMsg.value = t('errTitleReq');
     return;
   }
   loading.value = true;
@@ -118,9 +120,9 @@ async function submitManual() {
       sourceUrl: manualSourceUrl.value.trim(),
       collectionId: collectionId.value ? Number(collectionId.value) : null,
     });
-    emit('added', res.paper, `Added "${res.paper.title}".`);
+    emit('added', res.paper, `${t('msgCreatedPaper')} "${res.paper.title}"`);
   } catch (err) {
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Create failed.';
+    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errCreateFailed');
   } finally {
     loading.value = false;
   }
@@ -131,19 +133,19 @@ async function submitManual() {
   <div class="modal-backdrop" @click.self="emit('close')" data-testid="add-paper-modal">
     <div class="modal-box">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
-        <strong style="font-size: 16px">Add Research Paper</strong>
+        <strong style="font-size: 16px">{{ t('addPaperTitle') }}</strong>
         <button class="btn btn-sm" @click="emit('close')">✕</button>
       </div>
 
       <div class="tabs">
         <button class="tab-btn" :class="{ active: activeTab === 'upload' }" @click="activeTab = 'upload'; errorMsg = ''">
-          Upload PDF
+          {{ t('uploadPdf') }}
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'import' }" @click="activeTab = 'import'; errorMsg = ''">
-          DOI / arXiv
+          {{ t('importDoi') }}
         </button>
         <button class="tab-btn" :class="{ active: activeTab === 'manual' }" @click="activeTab = 'manual'; errorMsg = ''">
-          Manual Entry
+          {{ t('manualEntry') }}
         </button>
       </div>
 
@@ -151,18 +153,17 @@ async function submitManual() {
         <span>{{ errorMsg }}</span>
       </div>
 
-      <!-- Collection Selector shared across tabs -->
       <div style="margin-bottom: 12px">
-        <label class="field-label">Collection (optional)</label>
+        <label class="field-label">{{ t('fieldCollectionOpt') }}</label>
         <select v-model="collectionId" class="select">
-          <option value="">None</option>
+          <option value="">{{ t('noneOption') }}</option>
           <option v-for="c in collections" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
         </select>
       </div>
 
       <form v-if="activeTab === 'upload'" class="form-grid" @submit.prevent="submitUpload">
         <div>
-          <label class="field-label">PDF File(s) — max 50MB each</label>
+          <label class="field-label">{{ t('pdfFilesLabel') }}</label>
           <input
             type="file"
             accept=".pdf,application/pdf"
@@ -177,24 +178,24 @@ async function submitManual() {
         </div>
         <template v-if="selectedFiles.length <= 1">
           <div>
-            <label class="field-label">Title (optional — extracted from PDF if omitted)</label>
-            <input v-model="uploadTitle" class="input" placeholder="e.g., Attention Is All You Need" />
+            <label class="field-label">{{ t('optionalTitleLabel') }}</label>
+            <input v-model="uploadTitle" class="input" placeholder="Attention Is All You Need" />
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
             <div>
-              <label class="field-label">DOI (optional)</label>
+              <label class="field-label">{{ t('optionalDoiLabel') }}</label>
               <input v-model="uploadDoi" class="input" placeholder="10.1145/..." />
             </div>
             <div>
-              <label class="field-label">arXiv ID (optional)</label>
+              <label class="field-label">{{ t('optionalArxivLabel') }}</label>
               <input v-model="uploadArxiv" class="input" placeholder="2309.06180" />
             </div>
           </div>
         </template>
         <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px">
-          <button class="btn" type="button" @click="emit('close')">Cancel</button>
+          <button class="btn" type="button" @click="emit('close')">{{ t('cancel') }}</button>
           <button class="btn btn-primary" type="submit" :disabled="loading" data-testid="submit-upload-btn">
-            {{ loading ? 'Uploading...' : 'Upload & Process' }}
+            {{ loading ? t('uploading') : t('uploadAndProcess') }}
           </button>
         </div>
       </form>
@@ -209,69 +210,69 @@ async function submitManual() {
           </label>
         </div>
         <div>
-          <label class="field-label">{{ importType === 'doi' ? 'DOI' : 'arXiv ID' }}</label>
+          <label class="field-label">{{ importType === 'doi' ? t('fieldDoi') : t('fieldArxiv') }}</label>
           <input
             v-model="identifier"
             class="input"
             :placeholder="importType === 'doi' ? '10.1145/3600006.3613165' : '2309.06180'"
           />
           <div style="font-size: 12px; color: var(--text-subtle); margin-top: 4px">
-            Fetches authoritative metadata from {{ importType === 'doi' ? 'Crossref' : 'arXiv' }}. Imported papers start in METADATA_ONLY state until a PDF is attached.
+            {{ importType === 'doi' ? t('importHintCrossref') : t('importHintArxiv') }}
           </div>
         </div>
         <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px">
-          <button class="btn" type="button" @click="emit('close')">Cancel</button>
+          <button class="btn" type="button" @click="emit('close')">{{ t('cancel') }}</button>
           <button class="btn btn-primary" type="submit" :disabled="loading">
-            {{ loading ? 'Fetching...' : 'Import Metadata' }}
+            {{ loading ? t('fetching') : t('importMetadataBtn') }}
           </button>
         </div>
       </form>
 
       <form v-else class="form-grid" @submit.prevent="submitManual">
         <div>
-          <label class="field-label">Title *</label>
+          <label class="field-label">{{ t('fieldTitleReq') }}</label>
           <input v-model="manualTitle" class="input" required data-testid="manual-title" />
         </div>
         <div>
-          <label class="field-label">Authors (comma-separated)</label>
+          <label class="field-label">{{ t('fieldAuthors') }}</label>
           <input v-model="manualAuthors" class="input" placeholder="Alice Kim, Bob Park" />
         </div>
         <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px">
           <div>
-            <label class="field-label">Year</label>
+            <label class="field-label">{{ t('fieldYear') }}</label>
             <input v-model="manualYear" class="input" type="number" min="1800" max="2100" placeholder="2026" />
           </div>
           <div>
-            <label class="field-label">Conference / Journal</label>
+            <label class="field-label">{{ t('fieldVenue') }}</label>
             <input v-model="manualVenue" class="input" placeholder="OSDI 2026" />
           </div>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
           <div>
-            <label class="field-label">DOI</label>
+            <label class="field-label">{{ t('fieldDoi') }}</label>
             <input v-model="manualDoi" class="input" placeholder="10.1145/..." />
           </div>
           <div>
-            <label class="field-label">arXiv ID</label>
+            <label class="field-label">{{ t('fieldArxiv') }}</label>
             <input v-model="manualArxiv" class="input" placeholder="2501.00001" />
           </div>
         </div>
         <div>
-          <label class="field-label">Keywords (comma-separated)</label>
+          <label class="field-label">{{ t('fieldKeywords') }}</label>
           <input v-model="manualKeywords" class="input" placeholder="LLM Serving, KV Cache" />
         </div>
         <div>
-          <label class="field-label">Source URL</label>
+          <label class="field-label">{{ t('fieldSourceUrl') }}</label>
           <input v-model="manualSourceUrl" class="input" placeholder="https://arxiv.org/abs/..." />
         </div>
         <div>
-          <label class="field-label">Abstract</label>
+          <label class="field-label">{{ t('fieldAbstract') }}</label>
           <textarea v-model="manualAbstract" class="textarea" rows="3" />
         </div>
         <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px">
-          <button class="btn" type="button" @click="emit('close')">Cancel</button>
+          <button class="btn" type="button" @click="emit('close')">{{ t('cancel') }}</button>
           <button class="btn btn-primary" type="submit" :disabled="loading" data-testid="submit-manual-btn">
-            {{ loading ? 'Saving...' : 'Create Paper' }}
+            {{ loading ? t('saving') : t('createPaperBtn') }}
           </button>
         </div>
       </form>

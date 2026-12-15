@@ -327,10 +327,10 @@ async function saveCollection() {
     };
     if (collectionModal.value.editingId) {
       await api.updateCollection(collectionModal.value.editingId, payload);
-      notify('success', 'Collection updated.');
+      notify('success', t('msgCollectionUpdated'));
     } else {
       await api.createCollection(payload);
-      notify('success', 'Collection created.');
+      notify('success', t('msgCollectionCreated'));
     }
     collectionModal.value.open = false;
     await refreshUserAndMeta();
@@ -345,7 +345,7 @@ async function deleteEditingCollection() {
     await api.deleteCollection(collectionModal.value.editingId);
     if (filterCollectionId.value === collectionModal.value.editingId) filterCollectionId.value = null;
     collectionModal.value.open = false;
-    notify('success', 'Collection deleted.');
+    notify('success', t('msgCollectionDeleted'));
     await refreshUserAndMeta();
     await loadPapers();
   } catch (err) {
@@ -360,7 +360,7 @@ async function saveNewTag() {
     await api.createTag({ name: newTagModal.value.name, color: newTagModal.value.color });
     newTagModal.value = { open: false, name: '', color: '#4f46e5', error: '' };
     await refreshUserAndMeta();
-    notify('success', 'Tag created.');
+    notify('success', t('msgTagCreated'));
   } catch (err) {
     newTagModal.value.error = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Failed to create tag.';
   }
@@ -405,7 +405,7 @@ onMounted(async () => {
 
 <template>
   <div v-if="!authChecked" style="padding: 40px; text-align: center; color: var(--text-subtle)">
-    Loading ResearchHub...
+    {{ t('loadingApp') }}
   </div>
 
   <AuthView v-else-if="!user" @authenticated="onAuthenticated" />
@@ -442,7 +442,7 @@ onMounted(async () => {
           + {{ t('addPaper') }}
         </button>
         <a class="btn btn-sm" href="/api-docs" target="_blank" rel="noreferrer">{{ t('apiDocs') }}</a>
-        <button class="btn btn-sm" @click="toggleTheme" :title="theme === 'light' ? 'Dark Mode' : 'Light Mode'">
+        <button class="btn btn-sm" @click="toggleTheme" :title="theme === 'light' ? t('darkMode') : t('lightMode')">
           {{ theme === 'light' ? '☾' : '☀' }}
         </button>
         <button class="btn btn-sm" @click="toggleLang">{{ lang === 'ko' ? 'EN' : '한국어' }}</button>
@@ -586,7 +586,7 @@ onMounted(async () => {
         <div v-else-if="viewMode === 'history'" class="dashboard-scroll">
           <div class="card">
             <h2 style="margin: 0 0 12px; font-size: 16px">{{ t('readingHistory') }}</h2>
-            <div v-if="readingHistory.length === 0" style="color: var(--text-subtle)">No reading history yet.</div>
+            <div v-if="readingHistory.length === 0" style="color: var(--text-subtle)">{{ t('noReadingHistory') }}</div>
             <div v-else style="display: flex; flex-direction: column; gap: 8px">
               <div
                 v-for="item in readingHistory"
@@ -601,8 +601,8 @@ onMounted(async () => {
                   </span>
                 </div>
                 <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px">
-                  {{ item.fromStatus || 'UNREAD' }} → <strong>{{ item.toStatus }}</strong>
-                  <span v-if="item.pageNumber"> · Page {{ item.pageNumber }}</span>
+                  {{ t(`read_${item.fromStatus || 'UNREAD'}`) }} → <strong>{{ t(`read_${item.toStatus}`) }}</strong>
+                  <span v-if="item.pageNumber"> · {{ t('pageWord') }} {{ item.pageNumber }}</span>
                   <span v-if="item.progressPercent !== null"> ({{ item.progressPercent }}%)</span>
                 </div>
               </div>
@@ -632,7 +632,7 @@ onMounted(async () => {
                   class="input"
                   style="width: 84px; padding: 4px 7px; font-size: 12.5px"
                   type="number"
-                  placeholder="Year"
+                  :placeholder="t('yearPlaceholder')"
                 />
                 <select v-model="sortBy" class="select" style="width: auto; padding: 4px 8px; font-size: 12.5px">
                   <option value="newest">{{ t('sortNewest') }}</option>
@@ -672,16 +672,16 @@ onMounted(async () => {
                       {{ p.title }}
                     </div>
                     <div class="paper-card-meta">
-                      {{ p.authorsText || 'Unknown authors' }}
+                      {{ p.authorsText || t('unknownAuthors') }}
                       <span v-if="p.venue"> · {{ p.venue }}</span>
                       <span v-if="p.publicationYear"> · {{ p.publicationYear }}</span>
                     </div>
                     <div class="paper-card-tags">
                       <span class="badge" :class="`badge-${p.processingStatus.toLowerCase()}`">
-                        {{ p.processingStatus }}
+                        {{ t(`status_${p.processingStatus}`) }}
                       </span>
                       <span class="badge" :class="`badge-${(p.reading?.status || 'unread').toLowerCase()}`">
-                        {{ p.reading?.status || 'UNREAD' }}
+                        {{ t(`read_${p.reading?.status || 'UNREAD'}`) }}
                         <template v-if="p.reading?.progressPercent"> {{ p.reading.progressPercent }}%</template>
                       </span>
                       <span v-for="c in p.collections.slice(0, 2)" :key="c.id" class="badge">{{ c.name }}</span>
@@ -704,14 +704,14 @@ onMounted(async () => {
                 font-size: 12.5px;
               "
             >
-              <button class="btn btn-sm" :disabled="currentPage <= 1" @click="currentPage--; loadPapers()">Prev</button>
-              <span>Page {{ papersMeta.page }} / {{ papersMeta.totalPages }}</span>
+              <button class="btn btn-sm" :disabled="currentPage <= 1" @click="currentPage--; loadPapers()">{{ t('prev') }}</button>
+              <span>{{ t('pageWord') }} {{ papersMeta.page }} / {{ papersMeta.totalPages }}</span>
               <button
                 class="btn btn-sm"
                 :disabled="currentPage >= papersMeta.totalPages"
                 @click="currentPage++; loadPapers()"
               >
-                Next
+                {{ t('next') }}
               </button>
             </div>
           </section>
@@ -762,29 +762,29 @@ onMounted(async () => {
     <div v-if="collectionModal.open" class="modal-backdrop" @click.self="collectionModal.open = false">
       <div class="modal-box">
         <strong style="display: block; font-size: 16px; margin-bottom: 12px">
-          {{ collectionModal.editingId ? 'Edit Collection' : t('newCollection') }}
+          {{ collectionModal.editingId ? t('editCollection') : t('newCollection') }}
         </strong>
         <div v-if="collectionModal.error" class="alert alert-error" style="margin-bottom: 10px" data-testid="collection-error">
           <span>{{ collectionModal.error }}</span>
         </div>
         <form class="form-grid" @submit.prevent="saveCollection">
           <div>
-            <label class="field-label">Name *</label>
+            <label class="field-label">{{ t('collectionName') }}</label>
             <input v-model="collectionModal.name" class="input" required data-testid="collection-name-input" />
           </div>
           <div>
-            <label class="field-label">Parent Collection</label>
+            <label class="field-label">{{ t('parentCollection') }}</label>
             <select v-model="collectionModal.parentId" class="select" data-testid="collection-parent-select">
-              <option value="">None (Root)</option>
+              <option value="">{{ t('rootNone') }}</option>
               <option v-for="c in collections" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
             </select>
           </div>
           <div>
-            <label class="field-label">Description</label>
+            <label class="field-label">{{ t('description') }}</label>
             <input v-model="collectionModal.description" class="input" />
           </div>
           <div>
-            <label class="field-label">Color</label>
+            <label class="field-label">{{ t('color') }}</label>
             <input v-model="collectionModal.color" type="color" style="width: 48px; height: 32px; border: none" />
           </div>
           <div style="display: flex; justify-content: space-between; margin-top: 6px">
@@ -813,7 +813,7 @@ onMounted(async () => {
           <span>{{ newTagModal.error }}</span>
         </div>
         <form class="form-grid" @submit.prevent="saveNewTag">
-          <input v-model="newTagModal.name" class="input" required placeholder="e.g., KV-Cache" />
+          <input v-model="newTagModal.name" class="input" required :placeholder="t('tagPlaceholder')" />
           <div style="display: flex; justify-content: flex-end; gap: 8px">
             <button class="btn" type="button" @click="newTagModal.open = false">{{ t('cancel') }}</button>
             <button class="btn btn-primary" type="submit">{{ t('save') }}</button>

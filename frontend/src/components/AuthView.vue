@@ -35,7 +35,7 @@ async function submit() {
     if (err instanceof ApiError) {
       errorMsg.value = `[${err.code}] ${err.message}`;
     } else {
-      errorMsg.value = 'Network error. Please check that the API server is running.';
+      errorMsg.value = t('networkError');
     }
   } finally {
     loading.value = false;
@@ -126,7 +126,7 @@ function fillDemo() {
         "
       >
         <span>{{ t('demoAccountHint') }}</span>
-        <button class="btn btn-sm" type="button" @click="fillDemo">Demo</button>
+        <button class="btn btn-sm" type="button" @click="fillDemo">{{ t('demoBtn') }}</button>
       </div>
     </div>
   </div>

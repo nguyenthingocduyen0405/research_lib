@@ -27,7 +27,7 @@ function formatDate(iso: string | null): string {
 
 <template>
   <div class="dashboard-scroll" data-testid="dashboard-view">
-    <div v-if="!dashboard" class="card">Loading dashboard...</div>
+    <div v-if="!dashboard" class="card">{{ t('loadingDashboard') }}</div>
     <template v-else>
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -92,7 +92,7 @@ function formatDate(iso: string | null): string {
         <div class="card">
           <strong style="display: block; margin-bottom: 12px">{{ t('readingActivity') }}</strong>
           <div v-if="dashboard.activity.length === 0" style="color: var(--text-subtle); font-size: 13px">
-            No reading updates recorded in the last 14 days.
+            {{ t('noReadingActivity') }}
           </div>
           <div v-else style="display: flex; align-items: flex-end; gap: 8px; height: 140px; padding-top: 12px">
             <div
@@ -133,7 +133,7 @@ function formatDate(iso: string | null): string {
               <div style="font-weight: 600; font-size: 13.5px">{{ item.title }}</div>
               <div style="font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; margin-top: 3px">
                 <span>{{ item.venue || '-' }} {{ item.publicationYear ? `· ${item.publicationYear}` : '' }}</span>
-                <span class="badge" :class="`badge-${item.processingStatus.toLowerCase()}`">{{ item.processingStatus }}</span>
+                <span class="badge" :class="`badge-${item.processingStatus.toLowerCase()}`">{{ t(`status_${item.processingStatus}`) }}</span>
               </div>
             </div>
           </div>
@@ -152,7 +152,7 @@ function formatDate(iso: string | null): string {
             >
               <div style="font-weight: 600; font-size: 13.5px">{{ item.title }}</div>
               <div style="font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; margin-top: 3px">
-                <span>Page {{ item.currentPage }}{{ item.totalPages ? ` / ${item.totalPages}` : '' }} ({{ item.progressPercent }}%)</span>
+                <span>{{ t('pageWord') }} {{ item.currentPage }}{{ item.totalPages ? ` / ${item.totalPages}` : '' }} ({{ item.progressPercent }}%)</span>
                 <span>{{ formatDate(item.lastReadAt) }}</span>
               </div>
               <div class="progress-track" style="margin-top: 6px; height: 5px">

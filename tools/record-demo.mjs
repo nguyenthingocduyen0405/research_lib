@@ -467,7 +467,7 @@ async function main() {
     // SCENE 7: Exception R8 (Collection Cycle) + R9 (Soft Delete -> Trash -> Permanent Delete Cleanup)
     t0 = markScene(6);
     await injectOverlay(page, { caption: clips[6].caption });
-    const editBtn = page.locator('.sidebar .nav-item:has-text("Systems Research") button[title="Edit collection"]');
+    const editBtn = page.locator('.sidebar .nav-item:has-text("Systems Research") [data-testid="edit-collection-btn"]');
     await editBtn.click();
     await page.waitForSelector('[data-testid="collection-parent-select"]');
     const childVal = await page.evaluate(() => {

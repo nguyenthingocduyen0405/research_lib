@@ -25,7 +25,6 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const activeTab = ref<'overview' | 'reading' | 'notes' | 'relations' | 'versions' | 'citations'>('overview');
 
-// Metadata editing state (optimistic locking via paper.version)
 const metaForm = ref({
   title: '',
   authors: '',
@@ -41,7 +40,6 @@ const metaForm = ref({
 const metaConflict = ref(false);
 const savingMeta = ref(false);
 
-// Reading progress state
 const readingForm = ref({
   status: 'UNREAD',
   currentPage: 1,
@@ -49,7 +47,6 @@ const readingForm = ref({
   progressPercent: 0,
 });
 
-// Notes state
 const notes = ref<ResearchNote[]>([]);
 const selectedNoteId = ref<number | null>(null);
 const notePreview = ref(false);
@@ -68,22 +65,18 @@ const noteForm = ref({
   version: 1,
 });
 
-// Relations state
 const relations = ref<PaperRelation[]>([]);
 const newRelTargetId = ref('');
 const newRelType = ref('RELATED');
 const newRelReason = ref('');
 
-// New tag / collection add
 const addColId = ref('');
 const addTagName = ref('');
 
-// New version upload
 const newVersionFile = ref<File | null>(null);
 const newVersionNote = ref('');
 const uploadingVersion = ref(false);
 
-// Citations
 const citationFormat = ref<'bibtex' | 'ris'>('bibtex');
 const citationText = ref('');
 const copiedFlag = ref(false);
@@ -197,7 +190,7 @@ async function saveMetadata() {
       version: metaForm.value.version,
     });
     emit('updated', res.paper);
-    emit('notify', 'success', 'Metadata saved.');
+    emit('notify', 'success', t('msgMetaSaved'));
   } catch (err) {
     if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
       metaConflict.value = true;
@@ -230,7 +223,7 @@ async function saveReading() {
       progressPercent: Number(readingForm.value.progressPercent) || 0,
     });
     emit('updated', { ...props.paper, reading: res.reading });
-    emit('notify', 'success', 'Reading progress updated.');
+    emit('notify', 'success', t('msgReadingSaved'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   }
@@ -270,10 +263,10 @@ async function detachTag(tid: number) {
 
 async function createNewNote() {
   try {
-    const res = await api.createNote(props.paper.id, { title: `Research Note ${notes.value.length + 1}` });
+    const res = await api.createNote(props.paper.id, { title: `${t('notesTab')} ${notes.value.length + 1}` });
     notes.value.unshift(res.note);
     selectNote(res.note);
-    emit('notify', 'success', 'Created new research note.');
+    emit('notify', 'success', t('msgNoteCreated'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   }
@@ -287,7 +280,7 @@ async function saveNote() {
     const idx = notes.value.findIndex((n) => n.id === res.note.id);
     if (idx !== -1) notes.value[idx] = res.note;
     selectNote(res.note);
-    emit('notify', 'success', `Note saved (v${res.note.version}).`);
+    emit('notify', 'success', `${t('msgNoteSaved')} (v${res.note.version})`);
   } catch (err) {
     if (err instanceof ApiError && err.code === 'VERSION_CONFLICT') {
       noteConflict.value = true;
@@ -310,7 +303,7 @@ async function deleteSelectedNote() {
   await api.deleteNote(selectedNoteId.value);
   notes.value = notes.value.filter((n) => n.id !== selectedNoteId.value);
   selectNote(notes.value[0] || null);
-  emit('notify', 'success', 'Note deleted.');
+  emit('notify', 'success', t('msgNoteDeleted'));
 }
 
 async function addRelation() {
@@ -325,7 +318,7 @@ async function addRelation() {
     newRelReason.value = '';
     const res = await api.listRelations(props.paper.id);
     relations.value = res.items;
-    emit('notify', 'success', 'Paper relation added.');
+    emit('notify', 'success', t('msgRelationAdded'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   }
@@ -347,7 +340,7 @@ async function uploadVersion() {
     newVersionFile.value = null;
     newVersionNote.value = '';
     emit('updated', res.paper);
-    emit('notify', 'success', 'New PDF version uploaded and queued for processing.');
+    emit('notify', 'success', t('msgVersionUploaded'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   } finally {
@@ -359,7 +352,7 @@ async function retryJob() {
   try {
     const res = await api.retryProcessing(props.paper.id);
     emit('updated', res.paper);
-    emit('notify', 'success', 'Processing job re-queued.');
+    emit('notify', 'success', t('msgRetryQueued'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   }
@@ -382,14 +375,14 @@ async function downloadCurrentPdf(versionId?: number) {
 async function softDelete() {
   await api.softDeletePaper(props.paper.id);
   emit('deleted', props.paper.id);
-  emit('notify', 'success', 'Moved paper to trash.');
+  emit('notify', 'success', t('msgMovedToTrash'));
 }
 
 async function restore() {
   try {
     const res = await api.restorePaper(props.paper.id);
     emit('restored', res.paper);
-    emit('notify', 'success', 'Paper restored from trash.');
+    emit('notify', 'success', t('msgRestored'));
   } catch (err) {
     if (err instanceof ApiError) emit('notify', 'error', `[${err.code}] ${err.message}`);
   }
@@ -398,7 +391,7 @@ async function restore() {
 async function permanentDelete() {
   await api.permanentDeletePaper(props.paper.id);
   emit('deleted', props.paper.id);
-  emit('notify', 'success', 'Permanently deleted paper and reclaimed storage quota.');
+  emit('notify', 'success', t('msgPermDeleted'));
 }
 
 async function copyCitation() {
@@ -414,16 +407,16 @@ async function copyCitation() {
       <div style="min-width: 0">
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 5px">
           <span class="badge" :class="`badge-${paper.processingStatus.toLowerCase()}`" data-testid="paper-processing-status">
-            {{ paper.processingStatus }}
+            {{ t(`status_${paper.processingStatus}`) }}
           </span>
           <span class="badge" :class="`badge-${(paper.reading?.status || 'unread').toLowerCase()}`">
-            {{ paper.reading?.status || 'UNREAD' }}
+            {{ t(`read_${paper.reading?.status || 'UNREAD'}`) }}
           </span>
           <span style="font-size: 12px; color: var(--text-subtle)">v{{ paper.version }}</span>
         </div>
         <h2 style="margin: 0; font-size: 17px; line-height: 1.35">{{ paper.title }}</h2>
         <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px">
-          {{ paper.authorsText || 'Unknown authors' }}
+          {{ paper.authorsText || t('unknownAuthors') }}
           <span v-if="paper.venue"> · {{ paper.venue }}</span>
           <span v-if="paper.publicationYear"> ({{ paper.publicationYear }})</span>
         </div>
@@ -468,7 +461,7 @@ async function copyCitation() {
     </div>
 
     <div v-if="paper.processingError" class="alert alert-error" style="margin-bottom: 10px">
-      <span>Processing error: {{ paper.processingError }}</span>
+      <span>{{ t('processingErrorPrefix') }}: {{ paper.processingError }}</span>
     </div>
 
     <div class="tabs" v-if="!isTrash">
@@ -500,56 +493,55 @@ async function copyCitation() {
       </div>
 
       <div>
-        <label class="field-label">Title</label>
+        <label class="field-label">{{ t('fieldTitle') }}</label>
         <input v-model="metaForm.title" class="input" :disabled="isTrash" />
       </div>
       <div>
-        <label class="field-label">Authors (comma-separated)</label>
+        <label class="field-label">{{ t('fieldAuthors') }}</label>
         <input v-model="metaForm.authors" class="input" :disabled="isTrash" />
       </div>
       <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px">
         <div>
-          <label class="field-label">Publication Year</label>
+          <label class="field-label">{{ t('fieldYear') }}</label>
           <input v-model="metaForm.publicationYear" class="input" type="number" :disabled="isTrash" />
         </div>
         <div>
-          <label class="field-label">Conference / Journal</label>
+          <label class="field-label">{{ t('fieldVenue') }}</label>
           <input v-model="metaForm.venue" class="input" :disabled="isTrash" />
         </div>
       </div>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
         <div>
-          <label class="field-label">DOI</label>
+          <label class="field-label">{{ t('fieldDoi') }}</label>
           <input v-model="metaForm.doi" class="input" :disabled="isTrash" />
         </div>
         <div>
-          <label class="field-label">arXiv ID</label>
+          <label class="field-label">{{ t('fieldArxiv') }}</label>
           <input v-model="metaForm.arxivId" class="input" :disabled="isTrash" />
         </div>
       </div>
       <div>
-        <label class="field-label">Keywords</label>
+        <label class="field-label">{{ t('fieldKeywords') }}</label>
         <input v-model="metaForm.keywords" class="input" :disabled="isTrash" />
       </div>
       <div>
-        <label class="field-label">Source URL</label>
+        <label class="field-label">{{ t('fieldSourceUrl') }}</label>
         <input v-model="metaForm.sourceUrl" class="input" :disabled="isTrash" />
       </div>
       <div>
-        <label class="field-label">Abstract</label>
+        <label class="field-label">{{ t('fieldAbstract') }}</label>
         <textarea v-model="metaForm.abstract" class="textarea" rows="4" :disabled="isTrash" />
       </div>
 
       <div v-if="!isTrash" style="display: flex; justify-content: flex-end">
         <button class="btn btn-primary" :disabled="savingMeta" data-testid="save-meta-btn" @click="saveMetadata">
-          {{ savingMeta ? '...' : t('save') }}
+          {{ savingMeta ? t('saving') : t('save') }}
         </button>
       </div>
 
-      <!-- Collections & Tags assignment -->
       <div v-if="!isTrash" style="border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 10px">
         <div>
-          <div class="field-label">Collections</div>
+          <div class="field-label">{{ t('collections') }}</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px">
             <span v-for="c in paper.collections" :key="c.id" class="badge">
               {{ c.name }}
@@ -558,15 +550,15 @@ async function copyCitation() {
           </div>
           <div style="display: flex; gap: 6px">
             <select v-model="addColId" class="select" style="max-width: 240px">
-              <option value="">Add to collection...</option>
+              <option value="">{{ t('addToCollectionOpt') }}</option>
               <option v-for="c in collections" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
             </select>
-            <button class="btn btn-sm" @click="addToCollection">Add</button>
+            <button class="btn btn-sm" @click="addToCollection">{{ t('add') }}</button>
           </div>
         </div>
 
         <div>
-          <div class="field-label">Tags</div>
+          <div class="field-label">{{ t('tags') }}</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px">
             <span v-for="tg in paper.tags" :key="tg.id" class="badge">
               #{{ tg.name }}
@@ -574,8 +566,8 @@ async function copyCitation() {
             </span>
           </div>
           <div style="display: flex; gap: 6px">
-            <input v-model="addTagName" class="input" style="max-width: 240px" placeholder="Add tag name..." @keyup.enter="attachTag" />
-            <button class="btn btn-sm" @click="attachTag">Tag</button>
+            <input v-model="addTagName" class="input" style="max-width: 240px" :placeholder="t('addTagPlaceholder')" @keyup.enter="attachTag" />
+            <button class="btn btn-sm" @click="attachTag">{{ t('tagAction') }}</button>
           </div>
         </div>
       </div>
@@ -584,7 +576,7 @@ async function copyCitation() {
     <!-- READING TAB -->
     <div v-else-if="activeTab === 'reading'" class="card form-grid">
       <div>
-        <label class="field-label">Reading Status</label>
+        <label class="field-label">{{ t('readingStatusLabel') }}</label>
         <div style="display: flex; gap: 8px">
           <button
             v-for="st in ['UNREAD', 'READING', 'COMPLETED']"
@@ -593,26 +585,26 @@ async function copyCitation() {
             :class="{ 'btn-primary': readingForm.status === st }"
             @click="readingForm.status = st"
           >
-            {{ st }}
+            {{ t(`read_${st}`) }}
           </button>
         </div>
       </div>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
         <div>
-          <label class="field-label">Current Page</label>
+          <label class="field-label">{{ t('currentPageLabel') }}</label>
           <input v-model.number="readingForm.currentPage" class="input" type="number" min="1" />
         </div>
         <div>
-          <label class="field-label">Total Pages</label>
+          <label class="field-label">{{ t('totalPagesLabel') }}</label>
           <input v-model="readingForm.totalPages" class="input" type="number" min="1" />
         </div>
       </div>
       <div>
-        <label class="field-label">Progress: {{ readingForm.progressPercent }}%</label>
+        <label class="field-label">{{ t('progressLabel') }}: {{ readingForm.progressPercent }}%</label>
         <input v-model.number="readingForm.progressPercent" type="range" min="0" max="100" style="width: 100%" />
       </div>
       <div style="font-size: 12px; color: var(--text-subtle)">
-        Last read: {{ paper.reading?.lastReadAt ? new Date(paper.reading.lastReadAt).toLocaleString() : 'Never' }}
+        {{ t('lastReadLabel') }}: {{ paper.reading?.lastReadAt ? new Date(paper.reading.lastReadAt).toLocaleString() : t('neverRead') }}
       </div>
       <div style="display: flex; justify-content: flex-end">
         <button class="btn btn-primary" data-testid="save-reading-btn" @click="saveReading">{{ t('save') }}</button>
@@ -637,7 +629,7 @@ async function copyCitation() {
       </div>
 
       <div v-if="!selectedNoteId" class="card" style="color: var(--text-subtle)">
-        No research notes yet. Click "+ {{ t('newNote') }}" to start structured reading notes.
+        {{ t('noNotesYet') }}
       </div>
 
       <div v-else class="card form-grid">
@@ -650,54 +642,54 @@ async function copyCitation() {
           <input v-model="noteForm.title" class="input" style="font-weight: 600" data-testid="note-title-input" />
           <span class="badge">v{{ noteForm.version }}</span>
           <button class="btn btn-sm" @click="notePreview = !notePreview">
-            {{ notePreview ? 'Edit' : 'Preview' }}
+            {{ notePreview ? t('edit') : t('preview') }}
           </button>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
           <div>
-            <label class="field-label">Research Problem</label>
+            <label class="field-label">{{ t('noteProblem') }}</label>
             <textarea v-model="noteForm.researchProblem" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Motivation</label>
+            <label class="field-label">{{ t('noteMotivation') }}</label>
             <textarea v-model="noteForm.motivation" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Proposed Method</label>
+            <label class="field-label">{{ t('noteMethod') }}</label>
             <textarea v-model="noteForm.proposedMethod" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Contributions</label>
+            <label class="field-label">{{ t('noteContributions') }}</label>
             <textarea v-model="noteForm.contributions" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Experimental Results</label>
+            <label class="field-label">{{ t('noteResults') }}</label>
             <textarea v-model="noteForm.experimentalResults" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Limitations</label>
+            <label class="field-label">{{ t('noteLimitations') }}</label>
             <textarea v-model="noteForm.limitations" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Future Work</label>
+            <label class="field-label">{{ t('noteFutureWork') }}</label>
             <textarea v-model="noteForm.futureWork" class="textarea" rows="2" />
           </div>
           <div>
-            <label class="field-label">Research Ideas</label>
+            <label class="field-label">{{ t('noteIdeas') }}</label>
             <textarea v-model="noteForm.researchIdeas" class="textarea" rows="2" />
           </div>
         </div>
 
         <div>
-          <label class="field-label">Markdown Notes</label>
+          <label class="field-label">{{ t('noteMarkdownLabel') }}</label>
           <div v-if="notePreview" class="markdown-preview" v-html="renderedMarkdown" />
           <textarea
             v-else
             v-model="noteForm.contentMarkdown"
             class="textarea"
             rows="5"
-            placeholder="Write detailed markdown notes..."
+            :placeholder="t('noteMarkdownPlaceholder')"
             data-testid="note-markdown-input"
           />
         </div>
@@ -712,7 +704,7 @@ async function copyCitation() {
     <!-- RELATIONS TAB -->
     <div v-else-if="activeTab === 'relations'" class="card form-grid">
       <div style="display: flex; flex-direction: column; gap: 8px">
-        <div v-if="relations.length === 0" style="color: var(--text-subtle)">No linked papers yet.</div>
+        <div v-if="relations.length === 0" style="color: var(--text-subtle)">{{ t('noRelationsYet') }}</div>
         <div
           v-for="rel in relations"
           :key="rel.id"
@@ -730,25 +722,25 @@ async function copyCitation() {
       </div>
 
       <div style="border-top: 1px solid var(--border); padding-top: 12px" class="form-grid">
-        <strong style="font-size: 13px">Link Related Paper</strong>
+        <strong style="font-size: 13px">{{ t('linkRelatedTitle') }}</strong>
         <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 8px">
           <select v-model="newRelTargetId" class="select">
-            <option value="">Select target paper...</option>
+            <option value="">{{ t('selectTargetPaper') }}</option>
             <option v-for="op in otherPapers" :key="op.id" :value="String(op.id)">
               {{ op.title }} ({{ op.publicationYear || '-' }})
             </option>
           </select>
           <select v-model="newRelType" class="select">
-            <option value="RELATED">RELATED</option>
-            <option value="EXTENDS">EXTENDS</option>
-            <option value="CITES">CITES</option>
-            <option value="CONTRADICTS">CONTRADICTS</option>
-            <option value="SURVEYS">SURVEYS</option>
+            <option value="RELATED">{{ t('relRelated') }}</option>
+            <option value="EXTENDS">{{ t('relExtends') }}</option>
+            <option value="CITES">{{ t('relCites') }}</option>
+            <option value="CONTRADICTS">{{ t('relContradicts') }}</option>
+            <option value="SURVEYS">{{ t('relSurveys') }}</option>
           </select>
         </div>
-        <input v-model="newRelReason" class="input" placeholder="Why are these papers related?" />
+        <input v-model="newRelReason" class="input" :placeholder="t('relationReasonPlaceholder')" />
         <div style="display: flex; justify-content: flex-end">
-          <button class="btn btn-primary btn-sm" @click="addRelation">Link Paper</button>
+          <button class="btn btn-primary btn-sm" @click="addRelation">{{ t('linkPaperBtn') }}</button>
         </div>
       </div>
     </div>
@@ -756,7 +748,7 @@ async function copyCitation() {
     <!-- VERSIONS TAB -->
     <div v-else-if="activeTab === 'versions'" class="card form-grid">
       <div v-if="!paper.versions || paper.versions.length === 0" style="color: var(--text-subtle)">
-        No PDF versions uploaded yet. Attach the first PDF below.
+        {{ t('noVersionsYet') }}
       </div>
       <div v-else style="display: flex; flex-direction: column; gap: 8px">
         <div
@@ -766,34 +758,34 @@ async function copyCitation() {
         >
           <div>
             <strong>v{{ v.versionNumber }}</strong>
-            <span class="badge" style="margin-left: 6px" :class="`badge-${v.status.toLowerCase()}`">{{ v.status }}</span>
-            <span v-if="v.id === paper.currentVersionId" class="badge badge-ready" style="margin-left: 4px">CURRENT</span>
+            <span class="badge" style="margin-left: 6px" :class="`badge-${v.status.toLowerCase()}`">{{ t(`status_${v.status}`) }}</span>
+            <span v-if="v.id === paper.currentVersionId" class="badge badge-ready" style="margin-left: 4px">{{ t('currentBadge') }}</span>
             <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px">
               {{ v.file.originalFilename }} · {{ (v.file.sizeBytes / 1024).toFixed(1) }} KB
-              <span v-if="v.file.pageCount"> · {{ v.file.pageCount }} pages</span>
+              <span v-if="v.file.pageCount"> · {{ v.file.pageCount }} {{ t('pagesUnit') }}</span>
               · SHA256: {{ v.file.sha256.slice(0, 12) }}…
             </div>
             <div v-if="v.changeNote" style="font-size: 12px; color: var(--text-subtle)">{{ v.changeNote }}</div>
           </div>
           <div style="display: flex; gap: 6px">
-            <button class="btn btn-sm" @click="emit('openPdf', paper, v.id)">View</button>
-            <button class="btn btn-sm" @click="downloadCurrentPdf(v.id)">Download</button>
+            <button class="btn btn-sm" @click="emit('openPdf', paper, v.id)">{{ t('view') }}</button>
+            <button class="btn btn-sm" @click="downloadCurrentPdf(v.id)">{{ t('downloadPdf') }}</button>
           </div>
         </div>
       </div>
 
       <div style="border-top: 1px solid var(--border); padding-top: 12px" class="form-grid">
-        <strong style="font-size: 13px">Upload New Version</strong>
+        <strong style="font-size: 13px">{{ t('uploadNewVersionTitle') }}</strong>
         <input
           type="file"
           accept=".pdf,application/pdf"
           class="input"
           @change="(e) => (newVersionFile = (e.target as HTMLInputElement).files?.[0] || null)"
         />
-        <input v-model="newVersionNote" class="input" placeholder="Change note (e.g., Camera-ready revision)" />
+        <input v-model="newVersionNote" class="input" :placeholder="t('changeNotePlaceholder')" />
         <div style="display: flex; justify-content: flex-end">
           <button class="btn btn-primary btn-sm" :disabled="!newVersionFile || uploadingVersion" @click="uploadVersion">
-            {{ uploadingVersion ? 'Uploading...' : 'Upload Version' }}
+            {{ uploadingVersion ? t('uploading') : t('uploadVersionBtn') }}
           </button>
         </div>
       </div>

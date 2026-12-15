@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { api, ApiError } from '../services/api';
+import { useI18n } from '../composables/useI18n';
 import type { Paper } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   progressUpdated: [currentPage: number, totalPages: number];
 }>();
 
+const { t } = useI18n();
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const loading = ref(true);
 const errorMsg = ref('');
@@ -79,7 +81,7 @@ async function downloadPdf() {
     a.click();
     URL.revokeObjectURL(url);
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : 'Download failed';
+    errorMsg.value = err instanceof Error ? err.message : t('errDownloadPdf');
   }
 }
 
@@ -101,7 +103,7 @@ async function loadDocument() {
     scheduleSaveProgress(startPage);
   } catch (err) {
     loading.value = false;
-    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : 'Could not render PDF document.';
+    errorMsg.value = err instanceof ApiError ? `[${err.code}] ${err.message}` : t('errRenderPdf');
   }
 }
 
@@ -148,7 +150,7 @@ watch(
           <button class="btn btn-sm" @click="changeScale(-0.2)">−</button>
           <span style="font-size: 12px; width: 42px; text-align: center">{{ Math.round(scale * 100) }}%</span>
           <button class="btn btn-sm" @click="changeScale(0.2)">+</button>
-          <button class="btn btn-sm" @click="downloadPdf">Download</button>
+          <button class="btn btn-sm" @click="downloadPdf">{{ t('downloadPdf') }}</button>
           <button class="btn btn-sm btn-primary" @click="emit('close')">✕</button>
         </div>
       </div>
@@ -164,7 +166,7 @@ watch(
           padding: 20px;
         "
       >
-        <div v-if="loading" style="color: #fff; padding: 40px">Loading PDF...</div>
+        <div v-if="loading" style="color: #fff; padding: 40px">{{ t('loadingPdf') }}</div>
         <div v-else-if="errorMsg" class="alert alert-error" style="max-width: 520px">{{ errorMsg }}</div>
         <canvas v-show="!loading && !errorMsg" ref="canvasRef" style="background: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35)" />
       </div>
