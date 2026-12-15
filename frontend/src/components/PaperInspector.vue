@@ -429,9 +429,9 @@ async function copyCitation() {
 
 <template>
   <div class="inspector-pane" data-testid="paper-inspector">
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px">
-      <div style="min-width: 0">
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 5px">
+    <div class="inspector-header">
+      <div class="inspector-header-top">
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
           <span v-if="paper.venueRank" class="badge" :class="rankBadgeClass(paper.venueRank)" data-testid="paper-venue-rank">
             CORE {{ paper.venueRank }}
           </span>
@@ -443,49 +443,50 @@ async function copyCitation() {
           </span>
           <span style="font-size: 12px; color: var(--text-subtle)">v{{ paper.version }}</span>
         </div>
-        <h2 style="margin: 0; font-size: 17px; line-height: 1.35">{{ paper.title }}</h2>
-        <div style="font-size: 12.5px; color: var(--text-muted); margin-top: 3px">
-          {{ paper.authorsText || t('unknownAuthors') }}
-          <span v-if="paper.venue"> · {{ paper.venue }}</span>
-          <span v-if="paper.publicationYear"> ({{ paper.publicationYear }})</span>
+
+        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <template v-if="!isTrash">
+            <button class="btn btn-sm" @click="toggleFav" :title="t('favorites')">
+              {{ paper.isFavorite ? '★' : '☆' }}
+            </button>
+            <button
+              v-if="paper.hasPdf || paper.currentVersionId"
+              class="btn btn-sm btn-primary"
+              data-testid="open-pdf-btn"
+              @click="emit('openPdf', paper)"
+            >
+              {{ t('openPdf') }}
+            </button>
+            <button
+              v-if="paper.hasPdf || paper.currentVersionId"
+              class="btn btn-sm"
+              @click="downloadCurrentPdf()"
+            >
+              {{ t('downloadPdf') }}
+            </button>
+            <button v-if="paper.processingStatus === 'FAILED'" class="btn btn-sm" @click="retryJob">
+              {{ t('retry') }}
+            </button>
+            <button class="btn btn-sm btn-danger" data-testid="soft-delete-btn" @click="softDelete">
+              {{ t('delete') }}
+            </button>
+          </template>
+          <template v-else>
+            <button class="btn btn-sm btn-primary" data-testid="restore-paper-btn" @click="restore">
+              {{ t('restore') }}
+            </button>
+            <button class="btn btn-sm btn-danger" data-testid="perm-delete-btn" @click="permanentDelete">
+              {{ t('permanentDelete') }}
+            </button>
+          </template>
         </div>
       </div>
 
-      <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0">
-        <template v-if="!isTrash">
-          <button class="btn btn-sm" @click="toggleFav" :title="t('favorites')">
-            {{ paper.isFavorite ? '★' : '☆' }}
-          </button>
-          <button
-            v-if="paper.hasPdf || paper.currentVersionId"
-            class="btn btn-sm btn-primary"
-            data-testid="open-pdf-btn"
-            @click="emit('openPdf', paper)"
-          >
-            {{ t('openPdf') }}
-          </button>
-          <button
-            v-if="paper.hasPdf || paper.currentVersionId"
-            class="btn btn-sm"
-            @click="downloadCurrentPdf()"
-          >
-            {{ t('downloadPdf') }}
-          </button>
-          <button v-if="paper.processingStatus === 'FAILED'" class="btn btn-sm" @click="retryJob">
-            {{ t('retry') }}
-          </button>
-          <button class="btn btn-sm btn-danger" data-testid="soft-delete-btn" @click="softDelete">
-            {{ t('delete') }}
-          </button>
-        </template>
-        <template v-else>
-          <button class="btn btn-sm btn-primary" data-testid="restore-paper-btn" @click="restore">
-            {{ t('restore') }}
-          </button>
-          <button class="btn btn-sm btn-danger" data-testid="perm-delete-btn" @click="permanentDelete">
-            {{ t('permanentDelete') }}
-          </button>
-        </template>
+      <h2 class="inspector-title">{{ paper.title }}</h2>
+      <div class="inspector-subtitle">
+        {{ paper.authorsText || t('unknownAuthors') }}
+        <span v-if="paper.venue"> · {{ paper.venue }}</span>
+        <span v-if="paper.publicationYear"> ({{ paper.publicationYear }})</span>
       </div>
     </div>
 

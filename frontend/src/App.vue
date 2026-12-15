@@ -49,7 +49,7 @@ const sidebarCollapsed = ref(localStorage.getItem('researchhub_sidebar_collapsed
 const splitPaneRef = ref<HTMLElement | null>(null);
 const savedSplitPct = Number(localStorage.getItem('researchhub_split_pct'));
 const listPanePercent = ref(
-  Number.isFinite(savedSplitPct) && savedSplitPct >= 25 && savedSplitPct <= 72 ? savedSplitPct : 48
+  Number.isFinite(savedSplitPct) && savedSplitPct >= 28 && savedSplitPct <= 64 ? savedSplitPct : 46
 );
 const isResizingSplit = ref(false);
 
@@ -64,8 +64,11 @@ function startSplitResize(e: PointerEvent) {
     if (!splitPaneRef.value) return;
     const rect = splitPaneRef.value.getBoundingClientRect();
     if (rect.width <= 0) return;
+    const minLeftPct = Math.max(26, (280 / rect.width) * 100);
+    const maxLeftPct = Math.min(64, ((rect.width - 380) / rect.width) * 100);
     const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.round(Math.max(25, Math.min(72, pct)) * 10) / 10;
+    const clamped =
+      Math.round(Math.max(minLeftPct, Math.min(Math.max(minLeftPct, maxLeftPct), pct)) * 10) / 10;
     listPanePercent.value = clamped;
   };
 
@@ -83,8 +86,8 @@ function startSplitResize(e: PointerEvent) {
 }
 
 function resetSplitResize() {
-  listPanePercent.value = 48;
-  localStorage.setItem('researchhub_split_pct', '48');
+  listPanePercent.value = 46;
+  localStorage.setItem('researchhub_split_pct', '46');
 }
 
 function toggleSidebar() {
