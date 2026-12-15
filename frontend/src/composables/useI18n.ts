@@ -118,6 +118,7 @@ const messages: Record<Lang, Record<string, string>> = {
     darkMode: '다크 모드',
     lightMode: '라이트 모드',
     toggleSidebar: '사이드바 접기/펼치기',
+    resizeSplitHint: '드래그하여 좌우 너비 조절 (더블클릭 초기화)',
     versionConflictHint: '다른 세션에서 이 항목을 수정했습니다. 최신 버전을 불러온 뒤 다시 저장하세요.',
 
     // Paper fields
@@ -365,6 +366,7 @@ const messages: Record<Lang, Record<string, string>> = {
     darkMode: 'Dark Mode',
     lightMode: 'Light Mode',
     toggleSidebar: 'Toggle Sidebar',
+    resizeSplitHint: 'Drag to resize panes (double-click to reset)',
     versionConflictHint: 'Another session modified this item. Reload the latest version before saving.',
 
     fieldTitle: 'Title',
@@ -580,6 +582,7 @@ const messages: Record<Lang, Record<string, string>> = {
     darkMode: 'Chế độ tối',
     lightMode: 'Chế độ sáng',
     toggleSidebar: 'Thu gọn / Mở rộng menu trái',
+    resizeSplitHint: 'Kéo để chỉnh độ rộng 2 cột (nhấp đúp để đặt lại)',
     versionConflictHint: 'Mục này đã được chỉnh sửa ở phiên khác. Hãy tải bản mới nhất trước khi lưu.',
 
     // Paper fields

@@ -45,6 +45,48 @@ const authChecked = ref(false);
 const mobileSidebarOpen = ref(false);
 const sidebarCollapsed = ref(localStorage.getItem('researchhub_sidebar_collapsed') === '1');
 
+// Resizable split pane (paper list vs inspector)
+const splitPaneRef = ref<HTMLElement | null>(null);
+const savedSplitPct = Number(localStorage.getItem('researchhub_split_pct'));
+const listPanePercent = ref(
+  Number.isFinite(savedSplitPct) && savedSplitPct >= 25 && savedSplitPct <= 72 ? savedSplitPct : 48
+);
+const isResizingSplit = ref(false);
+
+function startSplitResize(e: PointerEvent) {
+  if (!splitPaneRef.value) return;
+  e.preventDefault();
+  isResizingSplit.value = true;
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+
+  const onMove = (ev: PointerEvent) => {
+    if (!splitPaneRef.value) return;
+    const rect = splitPaneRef.value.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+    const clamped = Math.round(Math.max(25, Math.min(72, pct)) * 10) / 10;
+    listPanePercent.value = clamped;
+  };
+
+  const onUp = () => {
+    isResizingSplit.value = false;
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    localStorage.setItem('researchhub_split_pct', String(listPanePercent.value));
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+}
+
+function resetSplitResize() {
+  listPanePercent.value = 48;
+  localStorage.setItem('researchhub_split_pct', '48');
+}
+
 function toggleSidebar() {
   if (window.innerWidth <= 768) {
     mobileSidebarOpen.value = !mobileSidebarOpen.value;
@@ -695,7 +737,12 @@ onMounted(async () => {
         </div>
 
         <!-- LIBRARY & TRASH SPLIT PANE -->
-        <div v-else class="split-pane">
+        <div
+          v-else
+          ref="splitPaneRef"
+          class="split-pane"
+          :style="{ '--list-pane-pct': `${listPanePercent}%` }"
+        >
           <section class="paper-list-pane">
             <div class="list-toolbar">
               <strong style="font-size: 13.5px; margin-right: auto">
@@ -824,6 +871,17 @@ onMounted(async () => {
               </button>
             </div>
           </section>
+
+          <div
+            class="split-resizer"
+            :class="{ dragging: isResizingSplit }"
+            role="separator"
+            aria-orientation="vertical"
+            :title="t('resizeSplitHint')"
+            data-testid="split-resizer"
+            @pointerdown="startSplitResize"
+            @dblclick="resetSplitResize"
+          />
 
           <PaperInspector
             v-if="selectedPaper"
