@@ -43,6 +43,16 @@ function toggleTheme() {
 const user = ref<User | null>(null);
 const authChecked = ref(false);
 const mobileSidebarOpen = ref(false);
+const sidebarCollapsed = ref(localStorage.getItem('researchhub_sidebar_collapsed') === '1');
+
+function toggleSidebar() {
+  if (window.innerWidth <= 768) {
+    mobileSidebarOpen.value = !mobileSidebarOpen.value;
+  } else {
+    sidebarCollapsed.value = !sidebarCollapsed.value;
+    localStorage.setItem('researchhub_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0');
+  }
+}
 
 // Active section & filters
 type ViewMode = 'dashboard' | 'library' | 'history' | 'trash';
@@ -470,7 +480,13 @@ onMounted(async () => {
     <!-- TOP BAR -->
     <header class="topbar">
       <div class="topbar-left">
-        <button class="btn btn-sm btn-ghost" style="padding: 4px 6px" @click="mobileSidebarOpen = !mobileSidebarOpen">
+        <button
+          class="btn btn-sm btn-ghost"
+          style="padding: 4px 7px"
+          :title="t('toggleSidebar')"
+          data-testid="toggle-sidebar-btn"
+          @click="toggleSidebar"
+        >
           ☰
         </button>
         <div class="brand" style="cursor: pointer" @click="openDashboard">
@@ -518,7 +534,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div class="shell-body">
+    <div class="shell-body" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar" :class="{ 'mobile-open': mobileSidebarOpen }">
         <div>
