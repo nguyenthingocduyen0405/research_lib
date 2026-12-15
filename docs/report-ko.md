@@ -11,7 +11,7 @@
 | **사용 기술** | Vue 3, TypeScript, Vite, Node.js, Express 5, PostgreSQL 16, MinIO, Redis 7, BullMQ, PDF.js, Docker Compose, nginx |
 | **GitHub** | `github.com/nguyenthingocduyen0405/research_lib` |
 | **커밋 SHA** | LMS 제출란에 기재 (이 보고서를 포함한 최종 커밋) |
-| **배포 주소** | *(JCloud 배포 완료 후 공개 URL 기재 — 예: `http://s.jedutools.io:<PORT>`)* |
+| **배포 주소** | `http://s.jedutools.io:23104` (JCloud, Ubuntu 24.04) |
 | **API 문서** | `/api-docs` (OpenAPI 3.0 Swagger UI) |
 | **작성일** | 2026년 12월 15일 |
 
@@ -299,6 +299,20 @@ tests 23 | pass 23 | fail 0 | duration_ms 9777.3
 
 ![(10) OpenAPI 3.0 Swagger UI](./evidence/10-swagger-api-docs.png)
 **(10) OpenAPI 3.0 API 문서.** `/api-docs`에서 전체 엔드포인트 스키마와 오류 코드를 확인하고 직접 호출할 수 있습니다.
+
+### 배포 환경 확인 (JCloud 외부 네트워크 검증)
+JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 스택을 배포한 뒤, 서버 내부 `localhost`가 아니라 **외부 네트워크**에서 `node tools/verify-deploy.mjs http://s.jedutools.io:23104`로 다음 항목을 직접 확인했습니다(원본 로그: [`docs/evidence/deploy-verify-output.txt`](./evidence/deploy-verify-output.txt)). 검증용으로 업로드한 테스트 논문은 확인 직후 영구 삭제하여 배포 데이터를 깨끗하게 유지했습니다.
+
+| 확인 항목 | 수행 동작 | 결과 |
+|---|---|---|
+| **화면·문서·헬스 체크** | 외부에서 `/`, `/api-docs/`, `/api/health` 호출 | 모두 `200 OK`, `{"db":true,"redis":true,"minio":true}` |
+| **비밀정보 분리·포트 격리** | 서버에서 `openssl rand -hex`로 DB·MinIO·JWT 난수 키 생성(`chmod 600 .env`), DB/Redis/MinIO는 `127.0.0.1`만 바인딩 | 외부 노출 포트 `80`(nginx) 단일화 확인 |
+| **인증 및 로그인** | 비로그인 `/api/papers`, Alice/Bob 계정 로그인 | 비로그인 `401 UNAUTHENTICATED`, 로그인 `200` + JWT 발급 |
+| **업로드 → 워커 → FTS 흐름** | 외부에서 PDF 업로드 → BullMQ 워커 처리 → 본문 토큰 FTS 검색 | `201` → `READY`(`pdfVerified=true`) → FTS 검색 1건 일치 |
+| **중복 요청 차단 (R1)** | 동일 PDF 재업로드 | `409 DUPLICATE_PAPER` |
+| **소유권 권한 제어 (R2)** | Bob 토큰으로 Alice 논문 상세 및 `/pdf` 스트림 호출 | 둘 다 `403 FORBIDDEN` |
+| **영구 삭제 및 정리** | 검증용 논문 영구 삭제 호출 | `200 OK` (MinIO 객체 삭제 및 쿼터 원복) |
+| **재시작 후 자동 복구** | `systemctl is-enabled docker` 및 7개 컨테이너 `restart: unless-stopped` 설정 | `docker.service` = `enabled`, 7개 컨테이너 정상 가동 |
 
 ---
 

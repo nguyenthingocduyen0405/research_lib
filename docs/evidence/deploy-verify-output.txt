@@ -1,0 +1,11 @@
+=== External Deployment Verification: http://s.jedutools.io:23104 ===
+[1] GET / -> 200 HTML OK
+[2] GET /api-docs/ -> 200 Swagger UI OK
+[3] GET /api/health -> 200 {"db":true,"redis":true,"minio":true}
+[4] Unauthenticated GET /api/papers -> 401 UNAUTHENTICATED
+[5] Login (Alice & Bob) -> 200 JWT issued
+[6] Upload -> Worker READY -> PostgreSQL FTS match -> PASS
+[7] Duplicate PDF upload -> 409 DUPLICATE_PAPER (R1)
+[8] Cross-user GET & PDF stream -> 403 FORBIDDEN (R2)
+[9] Cleanup smoke test paper permanently -> 200 OK (quota reclaimed)
+=== ALL EXTERNAL JCLOUD CHECKS PASSED ===
