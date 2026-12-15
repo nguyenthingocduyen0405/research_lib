@@ -1,0 +1,33 @@
+import 'dotenv/config';
+
+const parseIntEnv = (value, fallback) => {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+export const env = {
+  port: parseIntEnv(process.env.PORT, 8000),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  databaseUrl:
+    process.env.DATABASE_URL ||
+    'postgresql://researchhub:researchhub_dev_pw@127.0.0.1:5433/researchhub',
+  redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
+  minioEndpoint: process.env.MINIO_ENDPOINT || 'http://127.0.0.1:9000',
+  minioAccessKey: process.env.MINIO_ACCESS_KEY || 'researchhub_minio',
+  minioSecretKey: process.env.MINIO_SECRET_KEY || 'researchhub_minio_dev_pw',
+  minioBucket: process.env.MINIO_BUCKET || 'researchhub-pdfs',
+  minioRegion: process.env.MINIO_REGION || 'us-east-1',
+  jwtSecret: process.env.JWT_SECRET || 'dev_only_researchhub_jwt_secret_change_in_prod_32chars',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  defaultQuotaBytes: parseIntEnv(process.env.DEFAULT_QUOTA_BYTES, 500 * 1024 * 1024),
+  maxFileSizeBytes: parseIntEnv(process.env.MAX_FILE_SIZE_BYTES, 50 * 1024 * 1024),
+  rateLimitWindowMs: parseIntEnv(process.env.RATE_LIMIT_WINDOW_MS, 60 * 1000),
+  rateLimitMax: parseIntEnv(process.env.RATE_LIMIT_MAX, 300),
+  corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  crossrefApiUrl: process.env.CROSSREF_API_URL || 'https://api.crossref.org/works',
+  arxivApiUrl: process.env.ARXIV_API_URL || 'https://export.arxiv.org/api/query',
+  // Dynamic getter for test fault injection without restarting process
+  get faultInject() {
+    return process.env.FAULT_INJECT || '';
+  },
+};

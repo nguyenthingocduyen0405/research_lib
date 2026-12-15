@@ -1,0 +1,13 @@
+[E2E] E2E-1 - Login & load seeded workspace: PASS
+[E2E] E2E-2 - Render 3-pane library workspace with hierarchy & inspector: PASS
+[E2E] E2E-3 - Dashboard KPIs, storage quota, collections, and reading activity: PASS
+[E2E] E2E-4 - In-browser PDF.js rendering and page tracking: PASS
+[E2E] E2E-5 - PDF upload -> worker FTS indexing -> R1 duplicate rejection in UI: PASS
+[E2E] E2E-6 - R6 Optimistic locking conflict banner on concurrent note edit: PASS
+[E2E] E2E-7 - R8 Collection hierarchy cycle rejected in UI: PASS
+[E2E] E2E-8 - R9 Soft-delete hides paper from search and moves to Trash: PASS
+[E2E] E2E-9 - Dark mode theme and BibTeX/RIS citation export view: PASS
+[E2E] E2E-10 - OpenAPI 3.0 Swagger UI verification: PASS
+
+=== Playwright E2E Summary ===
+Passed: 10/10

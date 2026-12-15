@@ -1,0 +1,12 @@
+{
+  "name": "researchhub-e2e-tools",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node e2e.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.50.1"
+  }
+}
