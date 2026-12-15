@@ -120,11 +120,12 @@ export const openApiSpec = {
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'year', in: 'query', schema: { type: 'integer' } },
           { name: 'venue', in: 'query', schema: { type: 'string' } },
+          { name: 'venueRank', in: 'query', schema: { type: 'string', enum: ['A*', 'A', 'B', 'C', 'UNRANKED'] } },
           { name: 'collectionId', in: 'query', schema: { type: 'integer' } },
           { name: 'tagId', in: 'query', schema: { type: 'integer' } },
           { name: 'readingStatus', in: 'query', schema: { type: 'string', enum: ['UNREAD', 'READING', 'COMPLETED'] } },
           { name: 'favorite', in: 'query', schema: { type: 'boolean' } },
-          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'oldest', 'updated', 'year_desc', 'year_asc', 'title_asc', 'title_desc', 'relevance', 'last_read'] } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'oldest', 'updated', 'year_desc', 'year_asc', 'title_asc', 'title_desc', 'relevance', 'last_read', 'citations_desc', 'impact_desc', 'rank_desc'] } },
           { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
         ],
@@ -244,6 +245,14 @@ export const openApiSpec = {
         summary: 'Retry background processing for a FAILED paper (R10)',
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
         responses: { 200: { description: 'Re-queued' }, 409: { description: 'INVALID_STATE_TRANSITION' } },
+      },
+    },
+    '/papers/{id}/enrich': {
+      post: {
+        tags: ['Papers'],
+        summary: 'Automatically fetch academic metrics (OpenAlex citations, 2yr mean citedness) and CORE venue rank',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'Enriched paper and metric summary' }, 403: { description: 'FORBIDDEN' } },
       },
     },
     '/papers/{id}/pdf': {

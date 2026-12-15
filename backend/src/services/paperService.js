@@ -25,6 +25,8 @@ import {
 } from './storageService.js';
 import { enqueuePaperProcessing } from './queueService.js';
 import { lookupCrossrefByDoi, lookupArxivById } from './metadataLookupService.js';
+import { enrichPaperMetadata } from './enrichmentService.js';
+import { classifyVenueRank } from '../utils/venueRanking.js';
 import { recordAudit } from './auditService.js';
 
 export async function syncPaperAuthors(client, paperId, authorNames) {
@@ -115,6 +117,14 @@ function serializePaperSummary(row) {
     noteCount: Number(row.note_count || 0),
     fileSizeBytes: row.file_size_bytes ? Number(row.file_size_bytes) : null,
     pageCount: row.page_count !== null && row.page_count !== undefined ? Number(row.page_count) : null,
+    citationCount:
+      row.citation_count !== null && row.citation_count !== undefined ? Number(row.citation_count) : null,
+    venueIf2yr:
+      row.venue_if_2yr !== null && row.venue_if_2yr !== undefined ? Number(row.venue_if_2yr) : null,
+    venueRank: row.venue_rank || null,
+    openalexId: row.openalex_id || null,
+    metricsSource: row.metrics_source || null,
+    metricsUpdatedAt: row.metrics_updated_at || null,
   };
 }
 
@@ -279,6 +289,17 @@ export async function listPapers(actor, query = {}) {
     idx += 1;
   }
 
+  if (query.venueRank) {
+    const vr = String(query.venueRank).trim().toUpperCase();
+    if (['A*', 'A', 'B', 'C'].includes(vr)) {
+      conditions.push(`p.venue_rank = $${idx}`);
+      params.push(vr);
+      idx += 1;
+    } else if (vr === 'UNRANKED') {
+      conditions.push(`p.venue_rank IS NULL`);
+    }
+  }
+
   if (query.collectionId) {
     const cid = Number.parseInt(query.collectionId, 10);
     if (Number.isFinite(cid)) {
@@ -343,6 +364,10 @@ export async function listPapers(actor, query = {}) {
     title_desc: 'lower(p.title) DESC, p.id DESC',
     relevance: search ? `${searchRankExpr} DESC, p.updated_at DESC` : 'p.updated_at DESC, p.id DESC',
     last_read: 'rp.last_read_at DESC NULLS LAST, p.updated_at DESC',
+    citations_desc: 'p.citation_count DESC NULLS LAST, p.updated_at DESC, p.id DESC',
+    impact_desc: 'p.venue_if_2yr DESC NULLS LAST, p.citation_count DESC NULLS LAST, p.id DESC',
+    rank_desc:
+      "CASE p.venue_rank WHEN 'A*' THEN 4 WHEN 'A' THEN 3 WHEN 'B' THEN 2 WHEN 'C' THEN 1 ELSE 0 END DESC, p.citation_count DESC NULLS LAST, p.id DESC",
   };
   const sortKey = sortMap[query.sort] ? query.sort : search ? 'relevance' : 'newest';
   const orderBy = sortMap[sortKey];
@@ -502,20 +527,23 @@ export async function uploadPaperPdf(actor, file, metadata = {}) {
       );
 
       // Rule R1 & Scenario #1: Partial UNIQUE indexes block concurrent duplicate papers atomically
+      const venueText = String(metadata.venue || '').trim();
+      const initialVenueRank = classifyVenueRank(venueText);
       const paperRes = await client.query(
         `INSERT INTO papers (
            owner_id, title, abstract, publication_year, venue,
            doi, normalized_doi, arxiv_id, normalized_arxiv_id,
-           keywords, source_url, processing_status, pdf_verified, file_sha256
+           keywords, source_url, processing_status, pdf_verified, file_sha256,
+           venue_rank, metrics_source
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'UPLOADING', FALSE, $12)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'UPLOADING', FALSE, $12, $13, $14)
          RETURNING id`,
         [
           actor.id,
           title,
           String(metadata.abstract || '').trim(),
           Number.isFinite(publicationYear) ? publicationYear : null,
-          String(metadata.venue || '').trim(),
+          venueText,
           metadata.doi ? String(metadata.doi).trim() : null,
           normalizedDoi,
           metadata.arxivId ? String(metadata.arxivId).trim() : null,
@@ -523,6 +551,8 @@ export async function uploadPaperPdf(actor, file, metadata = {}) {
           keywords,
           String(metadata.sourceUrl || '').trim(),
           sha256,
+          initialVenueRank,
+          initialVenueRank ? 'core' : null,
         ]
       );
       const paperId = Number(paperRes.rows[0].id);
@@ -837,17 +867,41 @@ export async function importPaperByIdentifier(actor, { doi, arxivId, collectionI
 
   const fetched = doi ? await lookupCrossrefByDoi(doi) : await lookupArxivById(arxivId);
 
+  // Best-effort OpenAlex + CORE venue rank enrichment (never blocks import on external failure)
+  let enrichment = null;
+  try {
+    enrichment = await enrichPaperMetadata({
+      title: manual.title || fetched.title,
+      doi: manual.doi || fetched.doi,
+      arxivId: manual.arxivId || fetched.arxivId,
+      venue: manual.venue || fetched.venue,
+    });
+  } catch {
+    enrichment = null;
+  }
+
+  const baseVenue = manual.venue || fetched.venue || '';
+  const resolvedVenue =
+    (!baseVenue || /\b(arxiv|preprint)\b/i.test(baseVenue)) && enrichment?.resolvedVenue
+      ? enrichment.resolvedVenue
+      : baseVenue;
+
   return createManualPaper(actor, {
     title: manual.title || fetched.title,
     authors: manual.authors?.length ? manual.authors : fetched.authors,
     abstract: manual.abstract || fetched.abstract,
-    publicationYear: manual.publicationYear || fetched.publicationYear,
-    venue: manual.venue || fetched.venue,
+    publicationYear: manual.publicationYear || fetched.publicationYear || enrichment?.resolvedYear,
+    venue: resolvedVenue,
     doi: manual.doi || fetched.doi,
     arxivId: manual.arxivId || fetched.arxivId,
     keywords: manual.keywords?.length ? manual.keywords : fetched.keywords,
     sourceUrl: manual.sourceUrl || fetched.sourceUrl,
     collectionId,
+    citationCount: enrichment?.citationCount ?? null,
+    venueIf2yr: enrichment?.venueIf2yr ?? null,
+    venueRank: enrichment?.venueRank ?? classifyVenueRank(resolvedVenue),
+    openalexId: enrichment?.openalexId ?? null,
+    metricsSource: enrichment?.metricsSource ?? null,
   });
 }
 
@@ -875,26 +929,41 @@ export async function createManualPaper(actor, data = {}) {
         if (Number(colRes.rows[0].owner_id) !== actor.id) throw Errors.forbidden();
       }
 
+      const venueText = String(data.venue || '').trim();
+      const venueRank = data.venueRank ?? classifyVenueRank(venueText);
+      const metricsSource = data.metricsSource || (venueRank ? 'core' : null);
+      const hasMetrics =
+        data.citationCount !== undefined && data.citationCount !== null
+          ? true
+          : Boolean(data.openalexId || venueRank);
+
       const res = await client.query(
         `INSERT INTO papers (
            owner_id, title, abstract, publication_year, venue,
            doi, normalized_doi, arxiv_id, normalized_arxiv_id,
-           keywords, source_url, processing_status, pdf_verified
+           keywords, source_url, processing_status, pdf_verified,
+           citation_count, venue_if_2yr, venue_rank, openalex_id, metrics_source, metrics_updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'METADATA_ONLY', FALSE)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'METADATA_ONLY', FALSE, $12, $13, $14, $15, $16, CASE WHEN $17 THEN now() ELSE NULL END)
          RETURNING id`,
         [
           actor.id,
           title,
           String(data.abstract || '').trim(),
           publicationYear,
-          String(data.venue || '').trim(),
+          venueText,
           data.doi ? String(data.doi).trim() : null,
           normalizedDoi,
           data.arxivId ? String(data.arxivId).trim() : null,
           normalizedArxiv,
           keywords,
           String(data.sourceUrl || '').trim(),
+          data.citationCount ?? null,
+          data.venueIf2yr ?? null,
+          venueRank,
+          data.openalexId ?? null,
+          metricsSource,
+          hasMetrics,
         ]
       );
       const id = Number(res.rows[0].id);
@@ -981,6 +1050,12 @@ export async function updatePaper(actor, paperId, data = {}) {
       const nextArxiv = data.arxivId !== undefined ? (String(data.arxivId || '').trim() || null) : existing.arxiv_id;
       const nextNormArxiv = data.arxivId !== undefined ? normalizeArxivId(data.arxivId) : existing.normalized_arxiv_id;
       const nextKeywords = data.keywords !== undefined ? parseKeywords(data.keywords) : existing.keywords;
+      const nextVenueRank =
+        data.venue !== undefined ? classifyVenueRank(nextVenue) : existing.venue_rank;
+      const nextMetricsSource =
+        data.venue !== undefined && nextVenueRank && !existing.metrics_source
+          ? 'core'
+          : existing.metrics_source;
 
       const updateRes = await client.query(
         `UPDATE papers
@@ -988,21 +1063,25 @@ export async function updatePaper(actor, paperId, data = {}) {
              abstract = $2,
              publication_year = $3,
              venue = $4,
-             doi = $5,
-             normalized_doi = $6,
-             arxiv_id = $7,
-             normalized_arxiv_id = $8,
-             keywords = $9,
-             source_url = $10,
+             venue_rank = $5,
+             metrics_source = $6,
+             doi = $7,
+             normalized_doi = $8,
+             arxiv_id = $9,
+             normalized_arxiv_id = $10,
+             keywords = $11,
+             source_url = $12,
              version = version + 1,
              updated_at = now()
-         WHERE id = $11 AND owner_id = $12 AND version = $13
+         WHERE id = $13 AND owner_id = $14 AND version = $15
          RETURNING id, version`,
         [
           nextTitle,
           nextAbstract,
           nextYear,
           nextVenue,
+          nextVenueRank,
+          nextMetricsSource,
           nextDoi,
           nextNormDoi,
           nextArxiv,
@@ -1053,6 +1132,153 @@ export async function toggleFavorite(actor, paperId, value) {
   const nextFav = typeof value === 'boolean' ? value : !res.rows[0].is_favorite;
   await pool.query(`UPDATE papers SET is_favorite = $1, updated_at = now() WHERE id = $2`, [nextFav, pid]);
   return { id: pid, isFavorite: nextFav };
+}
+
+/**
+ * Refresh authoritative academic metrics (OpenAlex citation count, 2yr mean citedness)
+ * and CORE venue rank for an existing paper. Enforces Rule R2 ownership isolation.
+ */
+export async function refreshPaperMetrics(actor, paperId) {
+  const pid = Number(paperId);
+  if (!Number.isFinite(pid)) throw Errors.validation('Invalid paper ID.');
+
+  const paperRes = await pool.query(
+    `SELECT id, owner_id, title, publication_year, venue, doi, normalized_doi,
+            arxiv_id, normalized_arxiv_id, authors_text, full_text,
+            citation_count, venue_if_2yr, venue_rank, openalex_id, metrics_source, deleted_at
+     FROM papers WHERE id = $1`,
+    [pid]
+  );
+  const paper = paperRes.rows[0];
+  if (!paper) throw Errors.notFound('Paper not found.');
+  if (Number(paper.owner_id) !== actor.id) throw Errors.forbidden();
+  if (paper.deleted_at) throw Errors.notFound('Cannot enrich a paper in trash.');
+
+  const enrichment = await enrichPaperMetadata({
+    title: paper.title,
+    doi: paper.doi,
+    arxivId: paper.arxiv_id,
+    venue: paper.venue,
+    fullText: paper.full_text,
+  });
+
+  await withTransaction(async (client) => {
+    const lockedRes = await client.query(`SELECT * FROM papers WHERE id = $1 FOR UPDATE`, [pid]);
+    const current = lockedRes.rows[0];
+    if (!current || current.deleted_at) return;
+
+    const existingVenue = String(current.venue || '').trim();
+    const shouldUpgradeVenue = !existingVenue || /\b(arxiv|preprint)\b/i.test(existingVenue);
+    const nextVenue =
+      shouldUpgradeVenue && enrichment.resolvedVenue ? enrichment.resolvedVenue : existingVenue;
+    const nextYear = current.publication_year ?? enrichment.resolvedYear ?? null;
+    const nextVenueRank = enrichment.venueRank || classifyVenueRank(nextVenue) || null;
+    const nextCitationCount =
+      enrichment.citationCount !== null && enrichment.citationCount !== undefined
+        ? enrichment.citationCount
+        : current.citation_count;
+    const nextVenueIf2yr =
+      enrichment.venueIf2yr !== null && enrichment.venueIf2yr !== undefined
+        ? enrichment.venueIf2yr
+        : current.venue_if_2yr;
+    const nextOpenAlexId = enrichment.openalexId || current.openalex_id || null;
+    const nextMetricsSource =
+      enrichment.metricsSource || (nextVenueRank ? current.metrics_source || 'core' : current.metrics_source);
+
+    // Safely fill missing DOI / arXiv ID without colliding with R1 unique indexes
+    let nextDoi = current.doi;
+    let nextNormDoi = current.normalized_doi;
+    if (!nextNormDoi && enrichment.resolvedDoi) {
+      const dupDoi = await client.query(
+        `SELECT 1 FROM papers
+         WHERE owner_id = $1 AND deleted_at IS NULL AND normalized_doi = $2 AND id <> $3`,
+        [actor.id, enrichment.resolvedDoi, pid]
+      );
+      if (dupDoi.rowCount === 0) {
+        nextDoi = enrichment.resolvedDoi;
+        nextNormDoi = enrichment.resolvedDoi;
+      }
+    }
+
+    let nextArxiv = current.arxiv_id;
+    let nextNormArxiv = current.normalized_arxiv_id;
+    if (!nextNormArxiv && enrichment.resolvedArxivId) {
+      const dupArxiv = await client.query(
+        `SELECT 1 FROM papers
+         WHERE owner_id = $1 AND deleted_at IS NULL AND normalized_arxiv_id = $2 AND id <> $3`,
+        [actor.id, enrichment.resolvedArxivId, pid]
+      );
+      if (dupArxiv.rowCount === 0) {
+        nextArxiv = enrichment.resolvedArxivId;
+        nextNormArxiv = enrichment.resolvedArxivId;
+      }
+    }
+
+    await client.query(
+      `UPDATE papers
+       SET publication_year = $1,
+           venue = $2,
+           doi = $3,
+           normalized_doi = $4,
+           arxiv_id = $5,
+           normalized_arxiv_id = $6,
+           citation_count = $7,
+           venue_if_2yr = $8,
+           venue_rank = $9,
+           openalex_id = $10,
+           metrics_source = $11,
+           metrics_updated_at = now(),
+           updated_at = now()
+       WHERE id = $12`,
+      [
+        nextYear,
+        nextVenue,
+        nextDoi,
+        nextNormDoi,
+        nextArxiv,
+        nextNormArxiv,
+        nextCitationCount,
+        nextVenueIf2yr,
+        nextVenueRank,
+        nextOpenAlexId,
+        nextMetricsSource,
+        pid,
+      ]
+    );
+
+    if (!current.authors_text && enrichment.resolvedAuthors?.length > 0) {
+      await syncPaperAuthors(client, pid, enrichment.resolvedAuthors);
+    }
+
+    await recordAudit(
+      {
+        actorId: actor.id,
+        action: 'PAPER_METRICS_ENRICHED',
+        targetType: 'paper',
+        targetId: pid,
+        afterState: {
+          matchedOpenAlex: enrichment.matchedOpenAlex,
+          citationCount: nextCitationCount,
+          venueIf2yr: nextVenueIf2yr,
+          venueRank: nextVenueRank,
+          metricsSource: nextMetricsSource,
+        },
+      },
+      client
+    );
+  });
+
+  const updated = await getPaperById(actor, pid);
+  return {
+    paper: updated,
+    enrichment: {
+      matchedOpenAlex: enrichment.matchedOpenAlex,
+      citationCount: updated.citationCount,
+      venueIf2yr: updated.venueIf2yr,
+      venueRank: updated.venueRank,
+      metricsSource: updated.metricsSource,
+    },
+  };
 }
 
 /**

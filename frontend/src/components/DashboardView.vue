@@ -9,9 +9,18 @@ defineProps<{
 const emit = defineEmits<{
   openPaper: [paperId: number];
   selectCollection: [collectionId: number];
+  selectRank: [rank: string];
 }>();
 
 const { t } = useI18n();
+
+function rankBadgeClass(rank: string | null | undefined): string {
+  if (rank === 'A*') return 'badge-rank-astar';
+  if (rank === 'A') return 'badge-rank-a';
+  if (rank === 'B') return 'badge-rank-b';
+  if (rank === 'C') return 'badge-rank-c';
+  return '';
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -54,6 +63,10 @@ function formatDate(iso: string | null): string {
           <div class="kpi-label">{{ t('totalNotes') }}</div>
           <div class="kpi-value">{{ dashboard.summary.totalNotes }}</div>
         </div>
+        <div class="kpi-card">
+          <div class="kpi-label">{{ t('citationsTotalLabel') }}</div>
+          <div class="kpi-value">{{ (dashboard.summary.totalCitations || 0).toLocaleString() }}</div>
+        </div>
       </div>
 
       <div class="dash-two-col">
@@ -90,6 +103,27 @@ function formatDate(iso: string | null): string {
         </div>
 
         <div class="card">
+          <strong style="display: block; margin-bottom: 10px">{{ t('byVenueRank') }}</strong>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px">
+            <button
+              v-for="rk in (['A*', 'A', 'B', 'C'] as const)"
+              :key="rk"
+              class="badge"
+              :class="rankBadgeClass(rk)"
+              style="cursor: pointer; padding: 5px 10px; font-size: 12.5px"
+              @click="emit('selectRank', rk)"
+            >
+              CORE {{ rk }} · {{ dashboard.summary.venueRankCounts?.[rk] ?? 0 }}
+            </button>
+            <button
+              class="badge"
+              style="cursor: pointer; padding: 5px 10px; font-size: 12.5px; border: 1px solid var(--border)"
+              @click="emit('selectRank', 'UNRANKED')"
+            >
+              {{ t('venueRankUnranked') }} · {{ dashboard.summary.venueRankCounts?.UNRANKED ?? 0 }}
+            </button>
+          </div>
+
           <strong style="display: block; margin-bottom: 12px">{{ t('readingActivity') }}</strong>
           <div v-if="dashboard.activity.length === 0" style="color: var(--text-subtle); font-size: 13px">
             {{ t('noReadingActivity') }}
@@ -131,9 +165,12 @@ function formatDate(iso: string | null): string {
               @click="emit('openPaper', item.id)"
             >
               <div style="font-weight: 600; font-size: 13.5px">{{ item.title }}</div>
-              <div style="font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; margin-top: 3px">
+              <div style="font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 3px">
                 <span>{{ item.venue || '-' }} {{ item.publicationYear ? `· ${item.publicationYear}` : '' }}</span>
-                <span class="badge" :class="`badge-${item.processingStatus.toLowerCase()}`">{{ t(`status_${item.processingStatus}`) }}</span>
+                <span style="display: flex; gap: 4px; align-items: center">
+                  <span v-if="item.venueRank" class="badge" :class="rankBadgeClass(item.venueRank)">{{ item.venueRank }}</span>
+                  <span class="badge" :class="`badge-${item.processingStatus.toLowerCase()}`">{{ t(`status_${item.processingStatus}`) }}</span>
+                </span>
               </div>
             </div>
           </div>

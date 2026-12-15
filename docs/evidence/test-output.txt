@@ -1,41 +1,37 @@
 [worker] Job process-paper-1-v1 completed: {"status":"READY","paperId":1,"paperVersionId":1,"pageCount":1}
-✔ C1 (Scenario #1, R1): Two simultaneous uploads of the same PDF produce exactly 1 paper and 1 409 DUPLICATE_PAPER (947.3715ms)
+✔ C1 (Scenario #1, R1): Two simultaneous uploads of the same PDF produce exactly 1 paper and 1 409 DUPLICATE_PAPER (1344.7014ms)
 [worker] Job process-paper-3-v2 completed: {"status":"READY","paperId":3,"paperVersionId":2,"pageCount":1}
-✔ C2 (Scenario #2, R3): Two simultaneous uploads exceeding quota serialize via FOR UPDATE so quota is never exceeded (241.4148ms)
-✔ C3 (Scenario #3, R6): Two devices concurrently editing the same research note cannot overwrite each other (67.4693ms)
+✔ C2 (Scenario #2, R3): Two simultaneous uploads exceeding quota serialize via FOR UPDATE so quota is never exceeded (255.6995ms)
+✔ C3 (Scenario #3, R6): Two devices concurrently editing the same research note cannot overwrite each other (74.6203ms)
 [worker] Job process-paper-5-v3 completed: {"status":"CANCELED","reason":"DELETED_DURING_PROCESSING"}
-✔ C4 (Scenario #4, R9): Soft-deleting a paper while worker is processing aborts promotion to READY (861.4192ms)
-✔ C5 (Scenario #5): Fault injection after MinIO write triggers compensation AND reconciler cleans hard-crash orphans (332.1046ms)
-[worker] Job process-paper-9-v7 failed (attempt 1): FAULT_INJECT: Simulated worker crash before DB commit on attempt 1.
-[worker] Job process-paper-9-v7 completed: {"status":"READY","paperId":9,"paperVersionId":7,"pageCount":1}
-✔ C6 (Scenario #6, R7): Worker retry after transient failure succeeds and duplicate execution is strictly idempotent (1248.4631ms)
-✔ C7 (Scenario #7, R8): Concurrent opposite collection reparenting (A->B and B->A) prevents cycle without deadlock (60.3559ms)
-[worker] Job process-paper-10-v8 completed: {"status":"READY","paperId":10,"paperVersionId":8,"pageCount":1}
-✔ C8 (Outbox Recovery): Crash after DB PENDING commit before Redis enqueue is recovered by Transactional Outbox Relay (225.0617ms)
-✔ T1 (Auth): Health check, duplicate email, invalid login, and profile update (1106.3186ms)
-✔ T2 (R2 Authorization): Strict per-user isolation and ADMIN role check (160.408ms)
-✔ T3 (R1 Duplicate Detection): Blocks duplicate DOI, arXiv ID, and PDF SHA-256 within same user but allows across users (93.2239ms)
-✔ T4 (R4 File Validation): Rejects disguised non-PDF files (21.7108ms)
-[worker] Job process-paper-6-v1 completed: {"status":"READY","paperId":6,"paperVersionId":1,"pageCount":2}
-✔ T5 (R5 + Worker + PostgreSQL FTS): Upload PDF -> Worker extracts full text & verifies MinIO -> READY -> Search matches body text (364.8822ms)
-✔ T6 (R5 DB Constraint): Database blocks setting READY without verified PDF (16.6914ms)
-✔ T7 (R6 Optimistic Locking): Stale version edits on papers and notes are rejected with 409 VERSION_CONFLICT (120.3911ms)
-✔ T8 (R8 Collection Hierarchy): Prevents direct self-parent and indirect descendant cycles (85.9232ms)
-[worker] Job process-paper-10-v2 completed: {"status":"READY","paperId":10,"paperVersionId":2,"pageCount":1}
-✔ T9 (R9 Soft Delete, Restore & Permanent Delete Quota Reclamation) (381.6911ms)
-[worker] Job process-paper-11-v3 completed: {"status":"READY","paperId":11,"paperVersionId":3,"pageCount":1}
-[worker] Job process-paper-11-v4 completed: {"status":"READY","paperId":11,"paperVersionId":4,"pageCount":2}
-✔ T10 (R10 Versions, State Transitions, Reading Progress, Relations, Citations, Dashboard) (511.3854ms)
-✔ U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files (1.2121ms)
-✔ U2 (R1): DOI and arXiv ID normalization strips prefixes, case, and version suffix (0.3569ms)
-✔ U3 (R10): Processing state machine enforces allowed transitions and rejects illegal shortcuts (0.5856ms)
-✔ U4: Citation exporters generate valid BibTeX and RIS without fabricating missing fields (0.5676ms)
-✔ U5: PDF extractor safely extracts pages, text, and embedded metadata via pdfjs-dist (83.1467ms)
-ℹ tests 23
+✔ C4 (Scenario #4, R9): Soft-deleting a paper while worker is processing aborts promotion to READY (875.2388ms)
+✔ C5 (Scenario #5): Fault injection after MinIO write triggers compensation AND reconciler cleans hard-crash orphans (400.8714ms)
+✔ C6 (Scenario #6, R7): Worker retry after transient failure succeeds and duplicate execution is strictly idempotent (1276.8886ms)
+✔ C7 (Scenario #7, R8): Concurrent opposite collection reparenting (A->B and B->A) prevents cycle without deadlock (76.5788ms)
+✔ C8 (Outbox Recovery): Crash after DB PENDING commit before Redis enqueue is recovered by Transactional Outbox Relay (238.4659ms)
+✔ T1 (Auth): Health check, duplicate email, invalid login, and profile update (1252.4544ms)
+✔ T2 (R2 Authorization): Strict per-user isolation and ADMIN role check (145.8345ms)
+✔ T3 (R1 Duplicate Detection): Blocks duplicate DOI, arXiv ID, and PDF SHA-256 within same user but allows across users (115.24ms)
+✔ T4 (R4 File Validation): Rejects disguised non-PDF files (14.7828ms)
+✔ T5 (R5 + Worker + PostgreSQL FTS): Upload PDF -> Worker extracts full text & verifies MinIO -> READY -> Search matches body text (392.2137ms)
+✔ T6 (R5 DB Constraint): Database blocks setting READY without verified PDF (32.6559ms)
+✔ T7 (R6 Optimistic Locking): Stale version edits on papers and notes are rejected with 409 VERSION_CONFLICT (152.3311ms)
+✔ T8 (R8 Collection Hierarchy): Prevents direct self-parent and indirect descendant cycles (107.9453ms)
+✔ T9 (R9 Soft Delete, Restore & Permanent Delete Quota Reclamation) (358.3281ms)
+✔ T10 (R10 Versions, State Transitions, Reading Progress, Relations, Citations, Dashboard) (528.0215ms)
+✔ T11 (Auto Metrics Enrichment + Filtering/Sorting + Graceful Degradation): Worker auto-enriches from OpenAlex/CORE, filters by venueRank, sorts by citations/impact, enforces R2, and degrades safely on API outage (665.9919ms)
+✔ U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files (1.6551ms)
+✔ U2 (R1): DOI and arXiv ID normalization strips prefixes, case, and version suffix (0.3594ms)
+✔ U3 (R10): Processing state machine enforces allowed transitions and rejects illegal shortcuts (0.644ms)
+✔ U4: Citation exporters generate valid BibTeX and RIS without fabricating missing fields (0.5534ms)
+✔ U5: PDF extractor safely extracts pages, text, and embedded metadata via pdfjs-dist (74.311ms)
+✔ U6: CORE venue rank classifier accurately ranks known venues and returns null for preprints/unknowns (4.5741ms)
+✔ U7: Identifier extractor parses DOI/arXiv from PDF body and title similarity guards false matches (1.1217ms)
+ℹ tests 26
 ℹ suites 0
-ℹ pass 23
+ℹ pass 26
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 9777.3418
+ℹ duration_ms 16349.014

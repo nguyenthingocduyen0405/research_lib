@@ -44,8 +44,17 @@ const filterTagId = ref<number | null>(null);
 const filterReadingStatus = ref<string>('');
 const filterFavorite = ref(false);
 const filterYear = ref('');
+const filterVenueRank = ref('');
 const sortBy = ref('newest');
 const currentPage = ref(1);
+
+function rankBadgeClass(rank: string | null | undefined): string {
+  if (rank === 'A*') return 'badge-rank-astar';
+  if (rank === 'A') return 'badge-rank-a';
+  if (rank === 'B') return 'badge-rank-b';
+  if (rank === 'C') return 'badge-rank-c';
+  return '';
+}
 
 // Data state
 const dashboard = ref<DashboardData | null>(null);
@@ -147,6 +156,7 @@ async function loadPapers() {
       readingStatus: filterReadingStatus.value || undefined,
       favorite: filterFavorite.value ? 'true' : undefined,
       year: filterYear.value || undefined,
+      venueRank: filterVenueRank.value || undefined,
       sort: sortBy.value,
       page: currentPage.value,
       limit: 20,
@@ -181,12 +191,14 @@ function resetFiltersAndGoLibrary(opts: {
   tagId?: number | null;
   readingStatus?: string;
   favorite?: boolean;
+  venueRank?: string;
 } = {}) {
   viewMode.value = 'library';
   filterCollectionId.value = opts.collectionId ?? null;
   filterTagId.value = opts.tagId ?? null;
   filterReadingStatus.value = opts.readingStatus ?? '';
   filterFavorite.value = Boolean(opts.favorite);
+  filterVenueRank.value = opts.venueRank ?? '';
   currentPage.value = 1;
   selectedIds.value = [];
   mobileSidebarOpen.value = false;
@@ -223,7 +235,7 @@ watch(searchQuery, () => {
   }, 250);
 });
 
-watch([filterYear, sortBy], () => {
+watch([filterYear, filterVenueRank, sortBy], () => {
   if (viewMode.value === 'library') {
     currentPage.value = 1;
     loadPapers();
@@ -580,6 +592,7 @@ onMounted(async () => {
           :dashboard="dashboard"
           @open-paper="(pid) => { viewMode = 'library'; loadPapers(); openPaperDetail(pid); }"
           @select-collection="(cid) => resetFiltersAndGoLibrary({ collectionId: cid })"
+          @select-rank="(rk) => resetFiltersAndGoLibrary({ venueRank: rk })"
         />
 
         <!-- READING HISTORY -->
@@ -630,13 +643,29 @@ onMounted(async () => {
                 <input
                   v-model="filterYear"
                   class="input"
-                  style="width: 84px; padding: 4px 7px; font-size: 12.5px"
+                  style="width: 78px; padding: 4px 7px; font-size: 12.5px"
                   type="number"
                   :placeholder="t('yearPlaceholder')"
                 />
-                <select v-model="sortBy" class="select" style="width: auto; padding: 4px 8px; font-size: 12.5px">
+                <select
+                  v-model="filterVenueRank"
+                  class="select"
+                  style="width: auto; padding: 4px 8px; font-size: 12.5px"
+                  data-testid="filter-venue-rank"
+                >
+                  <option value="">{{ t('venueRankAll') }}</option>
+                  <option value="A*">CORE A*</option>
+                  <option value="A">CORE A</option>
+                  <option value="B">CORE B</option>
+                  <option value="C">CORE C</option>
+                  <option value="UNRANKED">{{ t('venueRankUnranked') }}</option>
+                </select>
+                <select v-model="sortBy" class="select" style="width: auto; padding: 4px 8px; font-size: 12.5px" data-testid="sort-select">
                   <option value="newest">{{ t('sortNewest') }}</option>
                   <option value="updated">{{ t('sortUpdated') }}</option>
+                  <option value="citations_desc">{{ t('sortCitationsDesc') }}</option>
+                  <option value="impact_desc">{{ t('sortImpactDesc') }}</option>
+                  <option value="rank_desc">{{ t('sortRankDesc') }}</option>
                   <option value="year_desc">{{ t('sortYearDesc') }}</option>
                   <option value="title_asc">{{ t('sortTitleAsc') }}</option>
                   <option value="relevance">{{ t('sortRelevance') }}</option>
@@ -677,6 +706,15 @@ onMounted(async () => {
                       <span v-if="p.publicationYear"> · {{ p.publicationYear }}</span>
                     </div>
                     <div class="paper-card-tags">
+                      <span v-if="p.venueRank" class="badge" :class="rankBadgeClass(p.venueRank)">
+                        {{ p.venueRank }}
+                      </span>
+                      <span v-if="p.citationCount !== null && p.citationCount !== undefined" class="badge badge-metric">
+                        {{ t('citationsLabel') }} {{ p.citationCount.toLocaleString() }}
+                      </span>
+                      <span v-if="p.venueIf2yr !== null && p.venueIf2yr !== undefined" class="badge badge-metric">
+                        {{ t('venueIfShort') }} {{ p.venueIf2yr.toFixed(1) }}
+                      </span>
                       <span class="badge" :class="`badge-${p.processingStatus.toLowerCase()}`">
                         {{ t(`status_${p.processingStatus}`) }}
                       </span>

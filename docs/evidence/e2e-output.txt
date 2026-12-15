@@ -1,5 +1,5 @@
 [E2E] E2E-1 - Login & load seeded workspace: PASS
-[E2E] E2E-2 - Render 3-pane library workspace with hierarchy & inspector: PASS
+[E2E] E2E-2 - Render 3-pane library workspace, CORE rank filter, and citations sort: PASS
 [E2E] E2E-3 - Dashboard KPIs, storage quota, collections, and reading activity: PASS
 [E2E] E2E-4 - In-browser PDF.js rendering and page tracking: PASS
 [E2E] E2E-5 - PDF upload -> worker FTS indexing -> R1 duplicate rejection in UI: PASS

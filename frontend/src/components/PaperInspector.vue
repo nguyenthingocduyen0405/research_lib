@@ -80,6 +80,32 @@ const uploadingVersion = ref(false);
 const citationFormat = ref<'bibtex' | 'ris'>('bibtex');
 const citationText = ref('');
 const copiedFlag = ref(false);
+const enrichingMetrics = ref(false);
+
+function rankBadgeClass(rank: string | null | undefined): string {
+  if (rank === 'A*') return 'badge-rank-astar';
+  if (rank === 'A') return 'badge-rank-a';
+  if (rank === 'B') return 'badge-rank-b';
+  if (rank === 'C') return 'badge-rank-c';
+  return '';
+}
+
+async function refreshMetrics() {
+  enrichingMetrics.value = true;
+  try {
+    const res = await api.enrichPaper(props.paper.id);
+    emit('updated', res.paper);
+    if (res.enrichment.matchedOpenAlex || res.enrichment.venueRank) {
+      emit('notify', 'success', t('msgMetricsEnriched'));
+    } else {
+      emit('notify', 'warning', t('msgMetricsNotFound'));
+    }
+  } catch (err) {
+    if (err instanceof ApiError) emit('notify', 'error', formatApiError(err.code, err.message));
+  } finally {
+    enrichingMetrics.value = false;
+  }
+}
 
 const renderedMarkdown = computed(() => {
   const html = marked.parse(noteForm.value.contentMarkdown || '', { async: false }) as string;
@@ -406,6 +432,9 @@ async function copyCitation() {
     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px">
       <div style="min-width: 0">
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 5px">
+          <span v-if="paper.venueRank" class="badge" :class="rankBadgeClass(paper.venueRank)" data-testid="paper-venue-rank">
+            CORE {{ paper.venueRank }}
+          </span>
           <span class="badge" :class="`badge-${paper.processingStatus.toLowerCase()}`" data-testid="paper-processing-status">
             {{ t(`status_${paper.processingStatus}`) }}
           </span>
@@ -462,6 +491,41 @@ async function copyCitation() {
 
     <div v-if="paper.processingError" class="alert alert-error" style="margin-bottom: 10px">
       <span>{{ t('processingErrorPrefix') }}: {{ paper.processingError }}</span>
+    </div>
+
+    <!-- ACADEMIC METRICS STRIP (Auto-Enriched via OpenAlex + CORE) -->
+    <div v-if="!isTrash" class="metrics-strip" data-testid="academic-metrics-strip">
+      <div class="metrics-items">
+        <div class="metric-item">
+          <span class="metric-label">{{ t('venueRankLabel') }}</span>
+          <span class="metric-val">
+            <span v-if="paper.venueRank" class="badge" :class="rankBadgeClass(paper.venueRank)">
+              CORE {{ paper.venueRank }}
+            </span>
+            <span v-else style="color: var(--text-subtle); font-weight: 500">-</span>
+          </span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">{{ t('citationsLabel') }}</span>
+          <span class="metric-val" data-testid="paper-citation-count">
+            {{ paper.citationCount !== null && paper.citationCount !== undefined ? paper.citationCount.toLocaleString() : '-' }}
+          </span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-label">{{ t('venueIf2yrLabel') }}</span>
+          <span class="metric-val" data-testid="paper-venue-if">
+            {{ paper.venueIf2yr !== null && paper.venueIf2yr !== undefined ? paper.venueIf2yr.toFixed(2) : '-' }}
+          </span>
+        </div>
+      </div>
+      <button
+        class="btn btn-sm"
+        :disabled="enrichingMetrics"
+        data-testid="refresh-metrics-btn"
+        @click="refreshMetrics"
+      >
+        {{ enrichingMetrics ? t('refreshingMetrics') : t('refreshMetrics') }}
+      </button>
     </div>
 
     <div class="tabs" v-if="!isTrash">

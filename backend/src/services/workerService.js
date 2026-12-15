@@ -4,6 +4,8 @@ import { env } from '../config/env.js';
 import { computeSha256 } from '../utils/normalizers.js';
 import { headPdfObject, getPdfBuffer, listAllObjects, deletePdfObject } from './storageService.js';
 import { extractPdfContent } from './pdfService.js';
+import { enrichPaperMetadata } from './enrichmentService.js';
+import { classifyVenueRank } from '../utils/venueRanking.js';
 import { syncPaperAuthors } from './paperService.js';
 import { recordAudit } from './auditService.js';
 import { getPaperQueue, enqueuePaperProcessing } from './queueService.js';
@@ -24,7 +26,7 @@ export async function processPaperVersionJob({ paperId, paperVersionId, idempote
   // Phase 1: Claim job inside transaction and verify state & deletion
   const claim = await withTransaction(async (client) => {
     const paperRes = await client.query(
-      `SELECT id, owner_id, title, publication_year, authors_text, keywords,
+      `SELECT id, owner_id, title, publication_year, venue, doi, arxiv_id, authors_text, keywords,
               processing_status, deleted_at, current_version_id
        FROM papers WHERE id = $1 FOR UPDATE`,
       [paperId]
@@ -187,10 +189,38 @@ export async function processPaperVersionJob({ paperId, paperVersionId, idempote
     throw err;
   }
 
+  // Phase 2b: Best-effort academic metrics & venue ranking enrichment (OpenAlex + CORE)
+  // Runs outside DB transaction; network outages or rate limits NEVER fail PDF processing.
+  let enrichment = null;
+  try {
+    const filenameTitleGuess = path
+      .basename(claim.version.original_filename, path.extname(claim.version.original_filename))
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const lookupTitle =
+      extracted.extractedMeta.title &&
+      (claim.paper.title === filenameTitleGuess || claim.paper.title === 'Untitled Paper')
+        ? extracted.extractedMeta.title
+        : claim.paper.title;
+
+    enrichment = await enrichPaperMetadata({
+      title: lookupTitle,
+      doi: claim.paper.doi,
+      arxivId: claim.paper.arxiv_id,
+      venue: claim.paper.venue,
+      fullText: extracted.fullText,
+    });
+  } catch {
+    enrichment = null;
+  }
+
   // Phase 3: Atomically commit verified PDF state & full-text index
   const outcome = await withTransaction(async (client) => {
     const paperRes = await client.query(
-      `SELECT id, owner_id, title, publication_year, authors_text, keywords, deleted_at, current_version_id
+      `SELECT id, owner_id, title, publication_year, venue, doi, normalized_doi,
+              arxiv_id, normalized_arxiv_id, authors_text, keywords,
+              citation_count, venue_if_2yr, venue_rank, openalex_id, metrics_source,
+              deleted_at, current_version_id
        FROM papers WHERE id = $1 FOR UPDATE`,
       [paperId]
     );
@@ -247,17 +277,71 @@ export async function processPaperVersionJob({ paperId, paperVersionId, idempote
       [extracted.fullText, JSON.stringify(extracted.extractedMeta), paperVersionId]
     );
 
-    // Carefully merge real extracted PDF metadata ONLY if fields were empty / filename-derived
+    // Carefully merge real extracted PDF metadata & OpenAlex metrics ONLY where fields were empty / filename-derived
     const filenameTitle = path
       .basename(claim.version.original_filename, path.extname(claim.version.original_filename))
       .replace(/[_-]+/g, ' ')
       .trim();
-    const shouldReplaceTitle =
-      extracted.extractedMeta.title &&
-      (paper.title === filenameTitle || paper.title === 'Untitled Paper');
+    const isFilenameDerivedTitle = paper.title === filenameTitle || paper.title === 'Untitled Paper';
+    const candidateTitle = extracted.extractedMeta.title || enrichment?.resolvedTitle || null;
+    const nextTitle = isFilenameDerivedTitle && candidateTitle ? candidateTitle : paper.title;
 
-    const nextTitle = shouldReplaceTitle ? extracted.extractedMeta.title : paper.title;
-    const nextYear = paper.publication_year ?? extracted.extractedMeta.publicationYear ?? null;
+    const nextYear =
+      paper.publication_year ??
+      enrichment?.resolvedYear ??
+      extracted.extractedMeta.publicationYear ??
+      null;
+
+    const existingVenue = String(paper.venue || '').trim();
+    const shouldUpgradeVenue = !existingVenue || /\b(arxiv|preprint)\b/i.test(existingVenue);
+    const nextVenue =
+      shouldUpgradeVenue && enrichment?.resolvedVenue ? enrichment.resolvedVenue : existingVenue;
+
+    const nextVenueRank =
+      enrichment?.venueRank || classifyVenueRank(nextVenue) || paper.venue_rank || null;
+    const nextCitationCount =
+      enrichment?.citationCount !== null && enrichment?.citationCount !== undefined
+        ? enrichment.citationCount
+        : paper.citation_count;
+    const nextVenueIf2yr =
+      enrichment?.venueIf2yr !== null && enrichment?.venueIf2yr !== undefined
+        ? enrichment.venueIf2yr
+        : paper.venue_if_2yr;
+    const nextOpenAlexId = enrichment?.openalexId || paper.openalex_id || null;
+    const nextMetricsSource = enrichment?.metricsSource || (nextVenueRank ? paper.metrics_source || 'core' : paper.metrics_source);
+    const hasMetricsUpdate = Boolean(
+      enrichment && (enrichment.matchedOpenAlex || enrichment.venueRank)
+    );
+
+    // Safely fill missing DOI / arXiv ID only if it does not collide with another active paper of this user (Rule R1)
+    let nextDoi = paper.doi;
+    let nextNormDoi = paper.normalized_doi;
+    if (!nextNormDoi && enrichment?.resolvedDoi) {
+      const dupDoi = await client.query(
+        `SELECT 1 FROM papers
+         WHERE owner_id = $1 AND deleted_at IS NULL AND normalized_doi = $2 AND id <> $3`,
+        [paper.owner_id, enrichment.resolvedDoi, paperId]
+      );
+      if (dupDoi.rowCount === 0) {
+        nextDoi = enrichment.resolvedDoi;
+        nextNormDoi = enrichment.resolvedDoi;
+      }
+    }
+
+    let nextArxiv = paper.arxiv_id;
+    let nextNormArxiv = paper.normalized_arxiv_id;
+    if (!nextNormArxiv && enrichment?.resolvedArxivId) {
+      const dupArxiv = await client.query(
+        `SELECT 1 FROM papers
+         WHERE owner_id = $1 AND deleted_at IS NULL AND normalized_arxiv_id = $2 AND id <> $3`,
+        [paper.owner_id, enrichment.resolvedArxivId, paperId]
+      );
+      if (dupArxiv.rowCount === 0) {
+        nextArxiv = enrichment.resolvedArxivId;
+        nextNormArxiv = enrichment.resolvedArxivId;
+      }
+    }
+
     const nextKeywords =
       paper.keywords && paper.keywords.length > 0
         ? paper.keywords
@@ -268,28 +352,54 @@ export async function processPaperVersionJob({ paperId, paperVersionId, idempote
       `UPDATE papers
        SET title = $1,
            publication_year = $2,
-           keywords = $3,
-           full_text = $4,
-           file_sha256 = $5,
-           current_version_id = $6,
+           venue = $3,
+           doi = $4,
+           normalized_doi = $5,
+           arxiv_id = $6,
+           normalized_arxiv_id = $7,
+           keywords = $8,
+           full_text = $9,
+           file_sha256 = $10,
+           current_version_id = $11,
            pdf_verified = TRUE,
            processing_status = 'READY',
            processing_error = NULL,
+           citation_count = $12,
+           venue_if_2yr = $13,
+           venue_rank = $14,
+           openalex_id = $15,
+           metrics_source = $16,
+           metrics_updated_at = CASE WHEN $17 THEN now() ELSE metrics_updated_at END,
            updated_at = now()
-       WHERE id = $7`,
+       WHERE id = $18`,
       [
         nextTitle,
         nextYear,
+        nextVenue,
+        nextDoi,
+        nextNormDoi,
+        nextArxiv,
+        nextNormArxiv,
         nextKeywords,
         extracted.fullText,
         claim.version.sha256,
         paperVersionId,
+        nextCitationCount,
+        nextVenueIf2yr,
+        nextVenueRank,
+        nextOpenAlexId,
+        nextMetricsSource,
+        hasMetricsUpdate,
         paperId,
       ]
     );
 
-    if (!paper.authors_text && extracted.extractedMeta.authors?.length > 0) {
-      await syncPaperAuthors(client, paperId, extracted.extractedMeta.authors);
+    const candidateAuthors =
+      extracted.extractedMeta.authors?.length > 0
+        ? extracted.extractedMeta.authors
+        : enrichment?.resolvedAuthors || [];
+    if (!paper.authors_text && candidateAuthors.length > 0) {
+      await syncPaperAuthors(client, paperId, candidateAuthors);
     }
 
     await client.query(

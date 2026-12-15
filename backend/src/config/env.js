@@ -26,7 +26,19 @@ export const env = {
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   crossrefApiUrl: process.env.CROSSREF_API_URL || 'https://api.crossref.org/works',
   arxivApiUrl: process.env.ARXIV_API_URL || 'https://export.arxiv.org/api/query',
-  // Dynamic getter for test fault injection without restarting process
+  // Dynamic getters so tests can point at deterministic local mocks or toggle without restarting
+  get openalexApiUrl() {
+    return process.env.OPENALEX_API_URL || 'https://api.openalex.org/works';
+  },
+  get openalexSourcesUrl() {
+    return process.env.OPENALEX_SOURCES_URL || 'https://api.openalex.org/sources';
+  },
+  get openalexMailto() {
+    return process.env.OPENALEX_MAILTO || '';
+  },
+  get enableAutoEnrichment() {
+    return process.env.ENABLE_AUTO_ENRICHMENT !== 'false';
+  },
   get faultInject() {
     return process.env.FAULT_INJECT || '';
   },

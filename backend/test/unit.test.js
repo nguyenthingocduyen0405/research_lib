@@ -12,6 +12,11 @@ import {
 import { assertProcessingTransition, assertReadingStatus } from '../src/utils/stateMachine.js';
 import { buildSamplePdfBuffer } from '../src/utils/samplePdf.js';
 import { extractPdfContent } from '../src/services/pdfService.js';
+import {
+  classifyVenueRank,
+  extractIdentifiersFromText,
+  computeTitleSimilarity,
+} from '../src/utils/venueRanking.js';
 
 test('U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files', () => {
   const validPdf = buildSamplePdfBuffer({ title: 'Valid Paper', pages: ['Hello world'] });
@@ -94,4 +99,58 @@ test('U5: PDF extractor safely extracts pages, text, and embedded metadata via p
   assert.equal(sanitizeFilename(koMangled), '개인 연구 논문 보고서.pdf');
   const viMangled = Buffer.from('Báo cáo nghiên cứu.pdf', 'utf8').toString('latin1');
   assert.equal(sanitizeFilename(viMangled), 'Báo cáo nghiên cứu.pdf');
+});
+
+test('U6: CORE venue rank classifier accurately ranks known venues and returns null for preprints/unknowns', () => {
+  // CORE A* flagship venues
+  assert.equal(classifyVenueRank('SOSP 2023'), 'A*');
+  assert.equal(classifyVenueRank('OSDI 2022'), 'A*');
+  assert.equal(classifyVenueRank('Proceedings of NeurIPS 2024'), 'A*');
+  assert.equal(classifyVenueRank('ICLR 2024'), 'A*');
+  assert.equal(classifyVenueRank('IEEE/ACM International Symposium on Microarchitecture (MICRO)'), 'A*');
+  assert.equal(classifyVenueRank('IEEE Transactions on Pattern Analysis and Machine Intelligence'), 'A*');
+  assert.equal(classifyVenueRank('USENIX FAST 2024'), 'A*');
+
+  // CORE A venues (including FPGA/hardware conferences)
+  assert.equal(classifyVenueRank('ACM/SIGDA FPGA 2025'), 'A');
+  assert.equal(classifyVenueRank('Design Automation Conference (DAC 2024)'), 'A');
+  assert.equal(classifyVenueRank('IEEE FCCM 2024'), 'A');
+  assert.equal(classifyVenueRank('ACM Symposium on Cloud Computing (SoCC)'), 'A');
+
+  // CORE B & C venues
+  assert.equal(classifyVenueRank('IEEE ICDCS 2023'), 'B');
+  assert.equal(classifyVenueRank('IEEE Access'), 'C');
+
+  // Preprints, generic English words, and unknown venues MUST return null (never fabricate!)
+  assert.equal(classifyVenueRank('arXiv preprint'), null);
+  assert.equal(classifyVenueRank('CoRR / arXiv:2310.08560'), null);
+  assert.equal(classifyVenueRank('Fast Inference Workshop on Custom Chips'), null);
+  assert.equal(classifyVenueRank('Local University Internal Tech Report'), null);
+  assert.equal(classifyVenueRank(''), null);
+});
+
+test('U7: Identifier extractor parses DOI/arXiv from PDF body and title similarity guards false matches', () => {
+  const sampleText = `
+    Proceedings of the 29th Symposium on Operating Systems Principles (SOSP '23)
+    DOI: https://doi.org/10.1145/3600006.3613165.
+    Preprint available at arXiv:2309.06180v2 [cs.LG]
+  `;
+  const ids = extractIdentifiersFromText(sampleText);
+  assert.equal(ids.doi, '10.1145/3600006.3613165');
+  assert.equal(ids.arxivId, '2309.06180');
+
+  // Strict title similarity check prevents attaching metrics from unrelated papers
+  assert.equal(
+    computeTitleSimilarity(
+      'Efficient Memory Management for Large Language Model Serving with PagedAttention',
+      'Efficient Memory Management for Large Language Model Serving with PagedAttention!'
+    ),
+    1
+  );
+  assert.ok(
+    computeTitleSimilarity(
+      'Efficient Memory Management for Large Language Model Serving with PagedAttention',
+      'Attention Is All You Need'
+    ) < 0.3
+  );
 });

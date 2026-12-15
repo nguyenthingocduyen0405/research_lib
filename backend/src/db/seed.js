@@ -5,6 +5,7 @@ import { pool, withTransaction } from './pool.js';
 import { env } from '../config/env.js';
 import { buildSamplePdfBuffer } from '../utils/samplePdf.js';
 import { computeSha256, normalizeDoi, normalizeArxivId } from '../utils/normalizers.js';
+import { classifyVenueRank } from '../utils/venueRanking.js';
 import { uploadPdfObject, ensureBucket } from '../services/storageService.js';
 import { syncPaperAuthors } from '../services/paperService.js';
 
@@ -30,6 +31,8 @@ export async function seedDatabase() {
         'High throughput serving of large language models requires batching sufficiently many requests at a time. Existing systems struggle because KV cache memory grows dynamically and causes severe internal and external fragmentation. Inspired by virtual memory and paging in operating systems, we propose PagedAttention and build vLLM.',
       publicationYear: 2023,
       venue: 'SOSP 2023',
+      citationCount: 2850,
+      venueIf2yr: 8.4,
       doi: '10.1145/3600006.3613165',
       arxivId: '2309.06180',
       keywords: ['LLM Serving', 'PagedAttention', 'KV Cache', 'Virtual Memory', 'vLLM'],
@@ -65,6 +68,8 @@ export async function seedDatabase() {
         'Generative language models execute iteratively to produce one token at a time. Request-level batching wastes compute when sequences finish at different lengths. Orca introduces iteration-level scheduling and selective batching to dramatically boost serving throughput.',
       publicationYear: 2022,
       venue: 'OSDI 2022',
+      citationCount: 1620,
+      venueIf2yr: 7.9,
       doi: '10.5555/3567700.3567736',
       arxivId: null,
       keywords: ['LLM Serving', 'Continuous Batching', 'Iteration-Level Scheduling', 'Transformers'],
@@ -100,6 +105,8 @@ export async function seedDatabase() {
         'The dominant sequence transduction models are based on complex recurrent or convolutional neural networks. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.',
       publicationYear: 2017,
       venue: 'NeurIPS 2017',
+      citationCount: 145000,
+      venueIf2yr: 18.6,
       doi: '10.48550/arXiv.1706.03762',
       arxivId: '1706.03762',
       keywords: ['Transformer', 'Self-Attention', 'Sequence Modeling', 'Deep Learning'],
@@ -122,6 +129,8 @@ export async function seedDatabase() {
         'Large language models have revolutionized AI, but remain constrained by limited context windows. Inspired by hierarchical memory systems in traditional operating systems, MemGPT introduces virtual context management to provide the illusion of extended context.',
       publicationYear: 2023,
       venue: 'arXiv preprint',
+      citationCount: 940,
+      venueIf2yr: null,
       doi: null,
       arxivId: '2310.08560',
       keywords: ['Agent Harness', 'Context Management', 'Virtual Context', 'Memory Hierarchy'],
@@ -144,6 +153,8 @@ export async function seedDatabase() {
         'Scaling Transformers to longer sequence lengths has been a major problem over the last several years. FlashAttention-2 improves IO-aware exact attention with better work partitioning across GPU warps and sequence-length parallelism.',
       publicationYear: 2023,
       venue: 'ICLR 2024',
+      citationCount: 3120,
+      venueIf2yr: 14.2,
       doi: null,
       arxivId: '2307.08691',
       keywords: ['Computer Architecture', 'GPU Kernels', 'IO-Aware Attention', 'SRAM'],
@@ -266,14 +277,17 @@ export async function seedDatabase() {
       const sha256 = computeSha256(pdfBuffer);
       const fullText = sp.pages.join('\n\n');
 
+      const venueRank = classifyVenueRank(sp.venue);
+      const metricsSource = venueRank ? 'openalex+core' : 'openalex';
       const paperRes = await client.query(
         `INSERT INTO papers (
            owner_id, title, abstract, publication_year, venue,
            doi, normalized_doi, arxiv_id, normalized_arxiv_id,
            keywords, source_url, is_favorite, processing_status, pdf_verified,
-           file_sha256, full_text
+           file_sha256, full_text,
+           citation_count, venue_if_2yr, venue_rank, metrics_source, metrics_updated_at
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'METADATA_ONLY', FALSE, $13, $14)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'METADATA_ONLY', FALSE, $13, $14, $15, $16, $17, $18, now())
          RETURNING id`,
         [
           aliceId,
@@ -290,6 +304,10 @@ export async function seedDatabase() {
           sp.isFavorite,
           minioAvailable ? sha256 : null,
           fullText,
+          sp.citationCount ?? null,
+          sp.venueIf2yr ?? null,
+          venueRank,
+          metricsSource,
         ]
       );
       const paperId = Number(paperRes.rows[0].id);

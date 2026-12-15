@@ -1,6 +1,7 @@
 export type Role = 'USER' | 'ADMIN';
 export type Lang = 'ko' | 'en';
 export type ReadingStatus = 'UNREAD' | 'READING' | 'COMPLETED';
+export type VenueRank = 'A*' | 'A' | 'B' | 'C';
 export type ProcessingStatus =
   | 'METADATA_ONLY'
   | 'UPLOADING'
@@ -96,6 +97,12 @@ export interface Paper {
   noteCount: number;
   fileSizeBytes: number | null;
   pageCount: number | null;
+  citationCount: number | null;
+  venueIf2yr: number | null;
+  venueRank: VenueRank | null;
+  openalexId?: string | null;
+  metricsSource?: string | null;
+  metricsUpdatedAt?: string | null;
   originalFilename?: string | null;
   hasPdf?: boolean;
   versions?: PaperVersion[];
@@ -140,8 +147,10 @@ export interface DashboardData {
     favoritePapers: number;
     trashedPapers: number;
     totalNotes: number;
+    totalCitations?: number;
     readingCounts: Record<ReadingStatus, number>;
     processingCounts: Record<string, number>;
+    venueRankCounts?: Record<'A*' | 'A' | 'B' | 'C' | 'UNRANKED', number>;
   };
   storage: {
     usedBytes: number;
@@ -155,6 +164,8 @@ export interface DashboardData {
     authorsText: string;
     publicationYear: number | null;
     venue: string;
+    venueRank?: VenueRank | null;
+    citationCount?: number | null;
     processingStatus: ProcessingStatus;
     readingStatus: ReadingStatus;
     isFavorite: boolean;

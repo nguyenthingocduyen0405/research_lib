@@ -52,10 +52,20 @@ async function main() {
     await page.waitForSelector('[data-testid="paper-inspector"]', { timeout: 10000 });
     record('E2E-1', 'Login & load seeded workspace', 'PASS');
 
-    // 2. Capture main library workspace
+    // 2. Capture main library workspace & verify CORE rank filter + citations sort
     await page.waitForTimeout(400);
+    await page.waitForSelector('[data-testid="academic-metrics-strip"]', { timeout: 8000 });
     await page.screenshot({ path: path.join(evidenceDir, '02-library-workspace.png') });
-    record('E2E-2', 'Render 3-pane library workspace with hierarchy & inspector', 'PASS');
+    await page.selectOption('[data-testid="filter-venue-rank"]', 'A*');
+    await page.selectOption('[data-testid="sort-select"]', 'citations_desc');
+    await page.waitForTimeout(400);
+    const rankedListText = await page.locator('[data-testid="paper-list"]').innerText();
+    assert.match(rankedListText, /Attention Is All You Need/);
+    assert.doesNotMatch(rankedListText, /MemGPT/);
+    await page.selectOption('[data-testid="filter-venue-rank"]', '');
+    await page.selectOption('[data-testid="sort-select"]', 'newest');
+    await page.waitForTimeout(300);
+    record('E2E-2', 'Render 3-pane library workspace, CORE rank filter, and citations sort', 'PASS');
 
     // 3. Dashboard view
     await page.click('[data-testid="nav-dashboard"]');

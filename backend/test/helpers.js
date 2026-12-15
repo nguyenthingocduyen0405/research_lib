@@ -19,6 +19,7 @@ export async function clearRedisQueue() {
 
 export async function startTestContext({ withWorker = true, withSeed = false } = {}) {
   process.env.NODE_ENV = 'test';
+  process.env.ENABLE_AUTO_ENRICHMENT = 'false';
   delete process.env.FAULT_INJECT;
   delete process.env.WORKER_TEST_DELAY_MS;
 

@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS papers (
   current_version_id BIGINT,
   file_sha256 TEXT,
   full_text TEXT NOT NULL DEFAULT '',
+  citation_count INT CHECK (citation_count IS NULL OR citation_count >= 0),
+  venue_if_2yr NUMERIC(6,2) CHECK (venue_if_2yr IS NULL OR venue_if_2yr >= 0),
+  venue_rank TEXT CHECK (venue_rank IS NULL OR venue_rank IN ('A*', 'A', 'B', 'C')),
+  openalex_id TEXT,
+  metrics_source TEXT,
+  metrics_updated_at TIMESTAMPTZ,
   search_vector TSVECTOR,
   version INT NOT NULL DEFAULT 1 CHECK (version >= 1),
   deleted_at TIMESTAMPTZ,
@@ -49,6 +55,14 @@ CREATE TABLE IF NOT EXISTS papers (
   CONSTRAINT chk_papers_ready_requires_verified_pdf
     CHECK (processing_status <> 'READY' OR (current_version_id IS NOT NULL AND pdf_verified = TRUE))
 );
+
+-- Non-destructive idempotent column additions for existing deployments
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS citation_count INT CHECK (citation_count IS NULL OR citation_count >= 0);
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS venue_if_2yr NUMERIC(6,2) CHECK (venue_if_2yr IS NULL OR venue_if_2yr >= 0);
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS venue_rank TEXT CHECK (venue_rank IS NULL OR venue_rank IN ('A*', 'A', 'B', 'C'));
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS openalex_id TEXT;
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS metrics_source TEXT;
+ALTER TABLE papers ADD COLUMN IF NOT EXISTS metrics_updated_at TIMESTAMPTZ;
 
 -- R1: No duplicate active papers per user (by normalized DOI, arXiv ID, or PDF SHA-256)
 CREATE UNIQUE INDEX IF NOT EXISTS uq_papers_owner_doi
@@ -70,6 +84,18 @@ CREATE INDEX IF NOT EXISTS idx_papers_owner_active_updated
 
 CREATE INDEX IF NOT EXISTS idx_papers_owner_year
   ON papers (owner_id, publication_year DESC)
+  WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_papers_owner_venue_rank
+  ON papers (owner_id, venue_rank)
+  WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_papers_owner_citations
+  ON papers (owner_id, citation_count DESC NULLS LAST)
+  WHERE deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_papers_owner_venue_if
+  ON papers (owner_id, venue_if_2yr DESC NULLS LAST)
   WHERE deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_papers_search_vector

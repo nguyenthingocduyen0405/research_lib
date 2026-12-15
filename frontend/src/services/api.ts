@@ -143,6 +143,17 @@ export const api = {
     }),
   retryProcessing: (id: number) =>
     request<{ paper: Paper }>(`/papers/${id}/retry`, { method: 'POST' }),
+  enrichPaper: (id: number) =>
+    request<{
+      paper: Paper;
+      enrichment: {
+        matchedOpenAlex: boolean;
+        citationCount: number | null;
+        venueIf2yr: number | null;
+        venueRank: string | null;
+        metricsSource: string | null;
+      };
+    }>(`/papers/${id}/enrich`, { method: 'POST' }),
   softDeletePaper: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/papers/${id}`, { method: 'DELETE' }),
   restorePaper: (id: number) =>

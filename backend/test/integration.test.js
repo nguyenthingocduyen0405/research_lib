@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { pool } from '../src/db/pool.js';
 import { closeQueueResources } from '../src/services/queueService.js';
 import { buildSamplePdfBuffer } from '../src/utils/samplePdf.js';
 import { headPdfObject } from '../src/services/storageService.js';
+import { clearSourceMetricsCache } from '../src/services/enrichmentService.js';
 import { startTestContext } from './helpers.js';
 
 let ctx;
@@ -421,4 +423,183 @@ test('T10 (R10 Versions, State Transitions, Reading Progress, Relations, Citatio
   assert.equal(dash.status, 200);
   assert.ok(dash.json.summary.totalPapers >= 1);
   assert.ok(dash.json.storage.usedBytes > 0);
+});
+
+test('T11 (Auto Metrics Enrichment + Filtering/Sorting + Graceful Degradation): Worker auto-enriches from OpenAlex/CORE, filters by venueRank, sorts by citations/impact, enforces R2, and degrades safely on API outage', async () => {
+  // Deterministic local mock OpenAlex server (works + sources)
+  let mockMode = 'ok';
+  const mockServer = http.createServer((req, res) => {
+    if (mockMode === 'fail') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'OpenAlex temporarily unavailable' }));
+      return;
+    }
+
+    const url = req.url || '';
+    if (url.startsWith('/sources/S999001')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'https://openalex.org/S999001',
+        display_name: 'Symposium on Operating Systems Principles (SOSP)',
+        summary_stats: { '2yr_mean_citedness': 9.45 },
+      }));
+      return;
+    }
+    if (url.startsWith('/sources/S999002')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'https://openalex.org/S999002',
+        display_name: 'ACM/SIGDA FPGA',
+        summary_stats: { '2yr_mean_citedness': 4.12 },
+      }));
+      return;
+    }
+    if (url.includes(encodeURIComponent('https://doi.org/10.1145/9990001.9990001'))) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'https://openalex.org/W9990001',
+        display_name: 'Automated Tiered KV Cache Scheduling in LLM Clusters',
+        publication_year: 2024,
+        cited_by_count: 420,
+        doi: 'https://doi.org/10.1145/9990001.9990001',
+        primary_location: {
+          source: {
+            id: 'https://openalex.org/S999001',
+            display_name: 'Symposium on Operating Systems Principles (SOSP)',
+            type: 'conference',
+          },
+        },
+        authorships: [{ author: { display_name: 'Dana Researcher' } }],
+      }));
+      return;
+    }
+    if (url.includes(encodeURIComponent('https://doi.org/10.1145/9990002.9990002'))) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'https://openalex.org/W9990002',
+        display_name: 'Reconfigurable Tensor Accelerator on FPGA Fabrics',
+        publication_year: 2025,
+        cited_by_count: 85,
+        doi: 'https://doi.org/10.1145/9990002.9990002',
+        primary_location: {
+          source: {
+            id: 'https://openalex.org/S999002',
+            display_name: 'ACM/SIGDA FPGA',
+            type: 'conference',
+          },
+        },
+      }));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockServer.address().port;
+  const prevWorksUrl = process.env.OPENALEX_API_URL;
+  const prevSourcesUrl = process.env.OPENALEX_SOURCES_URL;
+  const prevEnable = process.env.ENABLE_AUTO_ENRICHMENT;
+  process.env.OPENALEX_API_URL = `http://127.0.0.1:${mockPort}/works`;
+  process.env.OPENALEX_SOURCES_URL = `http://127.0.0.1:${mockPort}/sources`;
+  process.env.ENABLE_AUTO_ENRICHMENT = 'true';
+  clearSourceMetricsCache();
+
+  try {
+    // 1. Upload PDF with DOI embedded only inside body text -> worker auto-extracts DOI and enriches from OpenAlex + CORE
+    const pdfAStar = buildSamplePdfBuffer({
+      title: 'Automated Tiered KV Cache Scheduling in LLM Clusters',
+      pages: [
+        'Published in SOSP. Digital Object Identifier: 10.1145/9990001.9990001.',
+        'Evaluates memory tiering under bursty workloads.',
+      ],
+    });
+    const up1 = await ctx.uploadPdf(aliceToken, pdfAStar, 'tiered-kv.pdf');
+    assert.equal(up1.status, 201);
+    const p1 = await ctx.waitForPaperStatus(aliceToken, up1.json.paper.id, 'READY');
+
+    assert.equal(p1.doi, '10.1145/9990001.9990001');
+    assert.equal(p1.publicationYear, 2024);
+    assert.equal(p1.citationCount, 420);
+    assert.equal(p1.venueIf2yr, 9.45);
+    assert.equal(p1.venueRank, 'A*');
+    assert.equal(p1.metricsSource, 'openalex+core');
+
+    // 2. Manual paper with DOI -> POST /api/papers/:id/enrich populates CORE A + metrics
+    const p2Create = await ctx.apiFetch('/api/papers', {
+      method: 'POST',
+      token: aliceToken,
+      body: {
+        title: 'Reconfigurable Tensor Accelerator on FPGA Fabrics',
+        doi: '10.1145/9990002.9990002',
+      },
+    });
+    assert.equal(p2Create.status, 201);
+    const p2Id = p2Create.json.paper.id;
+
+    // Rule R2: Bob cannot trigger enrichment on Alice's paper
+    const bobEnrich = await ctx.apiFetch(`/api/papers/${p2Id}/enrich`, {
+      method: 'POST',
+      token: bobToken,
+    });
+    assert.equal(bobEnrich.status, 403);
+    assert.equal(bobEnrich.json.code, 'FORBIDDEN');
+
+    const aliceEnrich = await ctx.apiFetch(`/api/papers/${p2Id}/enrich`, {
+      method: 'POST',
+      token: aliceToken,
+    });
+    assert.equal(aliceEnrich.status, 200);
+    assert.equal(aliceEnrich.json.enrichment.matchedOpenAlex, true);
+    assert.equal(aliceEnrich.json.paper.venueRank, 'A');
+    assert.equal(aliceEnrich.json.paper.citationCount, 85);
+    assert.equal(aliceEnrich.json.paper.venueIf2yr, 4.12);
+    assert.equal(aliceEnrich.json.paper.publicationYear, 2025);
+
+    // 3. Filter by venueRank=A* and sort by citations_desc & impact_desc
+    const aStarOnly = await ctx.apiFetch('/api/papers?venueRank=A*', { token: aliceToken });
+    assert.equal(aStarOnly.status, 200);
+    assert.ok(aStarOnly.json.items.some((x) => x.id === p1.id));
+    assert.ok(aStarOnly.json.items.every((x) => x.venueRank === 'A*'));
+
+    const sortedByCit = await ctx.apiFetch('/api/papers?sort=citations_desc', { token: aliceToken });
+    assert.equal(sortedByCit.status, 200);
+    assert.equal(sortedByCit.json.items[0].id, p1.id);
+    assert.equal(sortedByCit.json.items[1].id, p2Id);
+
+    const sortedByImpact = await ctx.apiFetch('/api/papers?sort=impact_desc', { token: aliceToken });
+    assert.equal(sortedByImpact.status, 200);
+    assert.equal(sortedByImpact.json.items[0].id, p1.id);
+
+    // Dashboard reflects venueRankCounts & totalCitations
+    const dash = await ctx.apiFetch('/api/dashboard', { token: aliceToken });
+    assert.equal(dash.status, 200);
+    assert.ok(dash.json.summary.venueRankCounts['A*'] >= 1);
+    assert.ok(dash.json.summary.venueRankCounts.A >= 1);
+    assert.ok(dash.json.summary.totalCitations >= 505);
+
+    // 4. Graceful degradation: OpenAlex returns 503 -> PDF upload MUST STILL reach READY without failing or fabricating metrics
+    mockMode = 'fail';
+    const pdfOffline = buildSamplePdfBuffer({
+      title: 'Resilient Offline PDF Processing Test',
+      pages: ['Even when OpenAlex is down, PDF processing reaches READY safely.'],
+    });
+    const upOffline = await ctx.uploadPdf(aliceToken, pdfOffline, 'offline-ok.pdf');
+    assert.equal(upOffline.status, 201);
+    const pOffline = await ctx.waitForPaperStatus(aliceToken, upOffline.json.paper.id, 'READY');
+    assert.equal(pOffline.processingStatus, 'READY');
+    assert.equal(pOffline.pdfVerified, true);
+    assert.equal(pOffline.citationCount, null);
+    assert.equal(pOffline.venueIf2yr, null);
+    assert.equal(pOffline.venueRank, null);
+  } finally {
+    if (prevWorksUrl === undefined) delete process.env.OPENALEX_API_URL;
+    else process.env.OPENALEX_API_URL = prevWorksUrl;
+    if (prevSourcesUrl === undefined) delete process.env.OPENALEX_SOURCES_URL;
+    else process.env.OPENALEX_SOURCES_URL = prevSourcesUrl;
+    if (prevEnable === undefined) delete process.env.ENABLE_AUTO_ENRICHMENT;
+    else process.env.ENABLE_AUTO_ENRICHMENT = prevEnable;
+    clearSourceMetricsCache();
+    await new Promise((resolve) => mockServer.close(resolve));
+  }
 });

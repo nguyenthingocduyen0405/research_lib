@@ -155,6 +155,15 @@ router.post('/:id/retry', async (req, res, next) => {
   }
 });
 
+router.post('/:id/enrich', async (req, res, next) => {
+  try {
+    const result = await paperService.refreshPaperMetrics(req.user, req.params.id);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/pdf', async (req, res, next) => {
   try {
     const file = await paperService.getPaperPdfDownload(req.user, req.params.id, req.query.versionId);
