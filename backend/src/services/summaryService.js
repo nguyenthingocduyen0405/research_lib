@@ -218,11 +218,12 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
 
 async function callGeminiOnce({ paper, preparedText, language, model, includeThinkingConfig = true }) {
   const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:generateContent`;
+  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash/i.test(model);
   const body = buildGeminiPayload({
     paper,
     preparedText,
     language,
-    includeThinkingConfig: includeThinkingConfig && /^gemini-2\.5-flash/i.test(model),
+    includeThinkingConfig: includeThinkingConfig && supportsZeroThinking,
   });
 
   let response;
@@ -447,44 +448,54 @@ export async function generatePaperSummary(
     let allQuotaExhausted = true;
 
     for (const model of modelsToTry) {
-      try {
-        result = await callGeminiOnce({
-          paper,
-          preparedText: prepared.text,
-          language,
-          model,
-        });
-        await logLlmUsage({
-          userId: actor.id,
-          paperId: paper.id,
-          language,
-          provider: 'gemini',
-          model: result.model,
-          status: 'SUCCESS',
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
-        });
-        break;
-      } catch (err) {
-        lastError = err;
-        const isQuota = err.kind === 'QUOTA_EXHAUSTED';
-        if (!isQuota) allQuotaExhausted = false;
+      // Allow 1 brief retry on transient 503 high-demand spikes (never retries 429 quota errors on the same model)
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          result = await callGeminiOnce({
+            paper,
+            preparedText: prepared.text,
+            language,
+            model,
+          });
+          await logLlmUsage({
+            userId: actor.id,
+            paperId: paper.id,
+            language,
+            provider: 'gemini',
+            model: result.model,
+            status: 'SUCCESS',
+            inputTokens: result.inputTokens,
+            outputTokens: result.outputTokens,
+          });
+          break;
+        } catch (err) {
+          lastError = err;
+          const isQuota = err.kind === 'QUOTA_EXHAUSTED';
+          if (!isQuota) allQuotaExhausted = false;
 
-        await logLlmUsage({
-          userId: actor.id,
-          paperId: paper.id,
-          language,
-          provider: 'gemini',
-          model,
-          status: isQuota ? 'QUOTA_EXHAUSTED' : 'FAILED',
-          errorCode: err.code || err.kind || 'UNKNOWN',
-        });
+          if (err.kind === 'TRANSIENT' && attempt === 1) {
+            await new Promise((r) => setTimeout(r, 1200));
+            continue;
+          }
 
-        // Do not retry auth errors on fallback model
-        if (err.kind === 'AUTH_ERROR') {
-          allQuotaExhausted = false;
+          await logLlmUsage({
+            userId: actor.id,
+            paperId: paper.id,
+            language,
+            provider: 'gemini',
+            model,
+            status: isQuota ? 'QUOTA_EXHAUSTED' : 'FAILED',
+            errorCode: err.code || err.kind || 'UNKNOWN',
+          });
           break;
         }
+      }
+
+      if (result) break;
+      // Do not retry auth errors on fallback model
+      if (lastError?.kind === 'AUTH_ERROR') {
+        allQuotaExhausted = false;
+        break;
       }
     }
 
