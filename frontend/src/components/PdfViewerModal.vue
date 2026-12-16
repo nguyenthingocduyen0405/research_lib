@@ -34,6 +34,7 @@ const pdfPanePercent = ref(56);
 const isResizing = ref(false);
 
 const summaryLoading = ref(false);
+const summaryStreaming = ref(false);
 const summaryData = ref<PaperSummary | null>(null);
 const summaryCached = ref(false);
 const summaryFallback = ref(false);
@@ -51,6 +52,7 @@ const activeLangLabel = computed(
 let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let saveTimer: number | null = null;
 let summaryRequestSeq = 0;
+let summaryAbort: AbortController | null = null;
 
 function startReaderResize(e: PointerEvent) {
   if (!readerBodyRef.value) return;
@@ -94,9 +96,14 @@ function toggleSection(idx: number) {
 }
 
 async function loadOrGenerateSummary(force = false) {
+  if (summaryAbort) {
+    summaryAbort.abort();
+    summaryAbort = null;
+  }
   const reqId = ++summaryRequestSeq;
   const targetLang = lang.value;
   summaryLoading.value = true;
+  summaryStreaming.value = false;
   summaryError.value = '';
   summaryWarningCode.value = null;
 
@@ -122,10 +129,39 @@ async function loadOrGenerateSummary(force = false) {
       }
     }
 
-    const genRes = await api.generatePaperSummary(props.paper.id, {
-      language: targetLang,
-      force,
-    });
+    summaryData.value = null;
+    summaryCached.value = false;
+    summaryFallback.value = false;
+    summaryStreaming.value = true;
+
+    const controller = new AbortController();
+    summaryAbort = controller;
+
+    const genRes = await api.streamPaperSummary(
+      props.paper.id,
+      { language: targetLang, force },
+      {
+        signal: controller.signal,
+        onPartial: (partial) => {
+          if (reqId !== summaryRequestSeq) return;
+          summaryData.value = {
+            id: null,
+            paperId: props.paper.id,
+            paperVersionId: props.paper.currentVersionId,
+            language: targetLang,
+            overview: partial.overview || '',
+            sections: partial.sections || [],
+            provider: 'gemini',
+            model: partial.model || 'gemini-3.5-flash-lite',
+            inputTokens: 0,
+            outputTokens: 0,
+            truncated: false,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        },
+      }
+    );
     if (reqId !== summaryRequestSeq) return;
     summaryData.value = genRes.summary;
     summaryCached.value = genRes.cached;
@@ -135,6 +171,7 @@ async function loadOrGenerateSummary(force = false) {
     collapsedSections.value = {};
   } catch (err) {
     if (reqId !== summaryRequestSeq) return;
+    if (err instanceof DOMException && err.name === 'AbortError') return;
     if (err instanceof ApiError) {
       summaryError.value = formatApiError(err.code, err.message);
     } else {
@@ -143,6 +180,8 @@ async function loadOrGenerateSummary(force = false) {
   } finally {
     if (reqId === summaryRequestSeq) {
       summaryLoading.value = false;
+      summaryStreaming.value = false;
+      summaryAbort = null;
     }
   }
 }
@@ -261,6 +300,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (saveTimer) window.clearTimeout(saveTimer);
+  if (summaryAbort) summaryAbort.abort();
   if (pdfDoc) pdfDoc.destroy();
 });
 
@@ -354,7 +394,8 @@ watch(lang, () => {
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
               <strong style="font-size: 13.5px">{{ t('summaryPaneTitle') }}</strong>
               <span class="badge">{{ activeLangLabel }}</span>
-              <span v-if="summaryCached" class="badge badge-ready">{{ t('summaryCachedBadge') }}</span>
+              <span v-if="summaryStreaming" class="badge badge-pending">{{ t('summaryStreamingBadge') }}</span>
+              <span v-else-if="summaryCached" class="badge badge-ready">{{ t('summaryCachedBadge') }}</span>
               <span v-else-if="summaryFallback" class="badge badge-warning">{{ t('summaryFallbackBadge') }}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 6px">
@@ -382,11 +423,17 @@ watch(lang, () => {
                 {{ t(`warn_${summaryWarningCode}`) }}
                 <template v-if="summaryQuota && summaryQuota.cooldownSeconds > 0">
                   ({{ t('summaryCooldownPrefix') }}: {{ summaryQuota.cooldownSeconds }}s)
-                </template>
+                  <div
+                v-if="summaryStreaming"
+                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
+              >
+                {{ t('summaryGenerating') }}
+              </div>
+            </template>
               </span>
             </div>
 
-            <div v-if="summaryLoading" class="card" style="text-align: center; padding: 28px 16px; color: var(--text-muted)">
+            <div v-if="summaryLoading && !summaryData" class="card" style="text-align: center; padding: 28px 16px; color: var(--text-muted)">
               {{ t('summaryGenerating') }}
             </div>
 
@@ -426,6 +473,12 @@ watch(lang, () => {
                   <li v-for="(pt, pIdx) in sec.keyPoints" :key="pIdx">{{ pt }}</li>
                 </ul>
               </div>
+              <div
+                v-if="summaryStreaming"
+                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
+              >
+                {{ t('summaryGenerating') }}
+              </div>
             </template>
           </div>
 
@@ -435,8 +488,20 @@ watch(lang, () => {
                 {{ summaryData.model }}
                 <template v-if="summaryData.inputTokens || summaryData.outputTokens">
                   · {{ t('summaryTokensLabel') }}: {{ (summaryData.inputTokens + summaryData.outputTokens).toLocaleString() }}
-                </template>
-              </template>
+                  <div
+                v-if="summaryStreaming"
+                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
+              >
+                {{ t('summaryGenerating') }}
+              </div>
+            </template>
+                <div
+                v-if="summaryStreaming"
+                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
+              >
+                {{ t('summaryGenerating') }}
+              </div>
+            </template>
             </span>
             <span v-if="summaryQuota" data-testid="summary-quota-footer">
               {{ t('summaryQuotaLabel') }}: {{ summaryQuota.usedToday }} / {{ summaryQuota.dailyLimit }}

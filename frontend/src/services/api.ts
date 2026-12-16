@@ -163,6 +163,92 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  streamPaperSummary: async (
+    id: number,
+    body: { language: Lang; force?: boolean; strict?: boolean },
+    opts: {
+      onPartial?: (partial: { overview: string; sections: { heading: string; keyPoints: string[] }[]; model: string }) => void;
+      signal?: AbortSignal;
+    } = {}
+  ): Promise<PaperSummaryResponse> => {
+    const token = getToken();
+    const res = await fetch(`/api/papers/${id}/summary/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: opts.signal,
+    });
+
+    if (!res.ok) {
+      let payload: ApiErrorPayload = { code: 'INTERNAL', message: `HTTP ${res.status}` };
+      try {
+        payload = await res.json();
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, payload);
+    }
+
+    if (!res.body) {
+      return api.generatePaperSummary(id, body);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = 'message';
+    let finalPayload: PaperSummaryResponse | null = null;
+    let streamError: ApiErrorPayload | null = null;
+
+    const handleBlock = (block: string) => {
+      const lines = block.split(/\r?\n/);
+      let ev = 'message';
+      const dataLines: string[] = [];
+      for (const l of lines) {
+        if (l.startsWith('event:')) ev = l.slice(6).trim();
+        else if (l.startsWith('data:')) dataLines.push(l.slice(5).trim());
+      }
+      if (dataLines.length === 0) return;
+      currentEvent = ev;
+      try {
+        const parsed = JSON.parse(dataLines.join('\n'));
+        if (currentEvent === 'partial' && opts.onPartial) {
+          opts.onPartial(parsed);
+        } else if (currentEvent === 'done') {
+          finalPayload = parsed as PaperSummaryResponse;
+        } else if (currentEvent === 'error') {
+          streamError = parsed as ApiErrorPayload;
+        }
+      } catch {
+        // ignore malformed partial frame
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const b of blocks) {
+        if (b.trim()) handleBlock(b);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleBlock(buffer);
+
+    if (streamError) {
+      throw new ApiError(500, streamError);
+    }
+    if (!finalPayload) {
+      throw new ApiError(500, { code: 'INTERNAL', message: 'Summary stream ended unexpectedly.' });
+    }
+    return finalPayload;
+  },
   softDeletePaper: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/papers/${id}`, { method: 'DELETE' }),
   restorePaper: (id: number) =>

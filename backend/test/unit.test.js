@@ -21,6 +21,7 @@ import {
   preparePaperTextForSummary,
   buildExtractiveSectionSummary,
   parseGeminiSummaryJson,
+  extractPartialSummaryFromJsonBuffer,
 } from '../src/utils/sectionParser.js';
 
 test('U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files', () => {
@@ -160,9 +161,18 @@ test('U7: Identifier extractor parses DOI/arXiv from PDF body and title similari
   );
 });
 
-test('U8 (Summary Token Protection): Strips trailing References and enforces head+tail maxChars budget', () => {
-  const intro = '1. Introduction\nThis paper references prior work on KV caching and memory paging. '.repeat(20);
-  const method = '2. Proposed Method\nWe design a two-level block table for zero-copy prefix sharing. '.repeat(25);
+test('U8 (Summary Token Protection): Strips repeated headers/footers, numeric table noise, References, and enforces maxChars budget', () => {
+  const repeatedHeader = 'Proceedings of IEEE FCCM 2025 - Page ';
+  const boilerplate = 'Authorized licensed use limited to: Chonbuk National University. Restrictions apply.';
+  const tableNoise = '12.4  8.3  99.1  0.42  15.8  7.1  0.03  88.2  44.1  19.0';
+  const intro =
+    `${repeatedHeader}1\n${boilerplate}\n1. Introduction\nThis paper references prior work on KV caching and memory paging.\n` +
+    `${repeatedHeader}2\n` +
+    'This paper introduces paged attention blocks for memory efficiency.\n'.repeat(16);
+  const method =
+    `${repeatedHeader}3\n${tableNoise}\n2. Proposed Method\nWe design a two-level block table for zero-copy prefix sharing.\n` +
+    `${repeatedHeader}4\n` +
+    'Our scheduler achieves deterministic low latency across concurrent hardware kernels.\n'.repeat(18);
   const conclusion = '5. Conclusion\nOur system achieves 3.2x higher throughput with less than 4% waste.';
   const refs =
     '\nReferences\n' +
@@ -173,8 +183,12 @@ test('U8 (Summary Token Protection): Strips trailing References and enforces hea
 
   const stripped = preparePaperTextForSummary(full, { maxChars: 10000 });
   assert.equal(stripped.referencesStripped, true);
+  assert.ok(stripped.noiseLinesRemoved >= 6);
   assert.equal(stripped.truncated, false);
   assert.doesNotMatch(stripped.text, /\[1\] Author A/);
+  assert.doesNotMatch(stripped.text, /Authorized licensed use limited/);
+  assert.doesNotMatch(stripped.text, /Proceedings of IEEE FCCM/);
+  assert.doesNotMatch(stripped.text, /12\.4\s+8\.3\s+99\.1/);
   assert.match(stripped.text, /5\. Conclusion/);
 
   const truncated = preparePaperTextForSummary(full, { maxChars: 1200 });
@@ -182,6 +196,19 @@ test('U8 (Summary Token Protection): Strips trailing References and enforces hea
   assert.ok(truncated.finalChars <= 1300);
   assert.match(truncated.text, /1\. Introduction/);
   assert.match(truncated.text, /5\. Conclusion/);
+});
+
+test('U10 (SSE Incremental JSON Parser): Safely emits overview and completed sections from partial JSON streams', () => {
+  const chunk1 = '{"overview":"Core \\"quoted\\" overview {v1}.","sections":[{"heading":"1. Intro","keyPoints":["Point A"';
+  const p1 = extractPartialSummaryFromJsonBuffer(chunk1);
+  assert.equal(p1.overview, 'Core "quoted" overview {v1}.');
+  assert.equal(p1.sections.length, 0);
+
+  const chunk2 = `${chunk1},"Point B"]},{"heading":"2. Method","keyPoints":["Uses {block} tables"]}`;
+  const p2 = extractPartialSummaryFromJsonBuffer(chunk2);
+  assert.equal(p2.sections.length, 2);
+  assert.equal(p2.sections[0].heading, '1. Intro');
+  assert.deepEqual(p2.sections[1].keyPoints, ['Uses {block} tables']);
 });
 
 test('U9 (Summary Parser & Fallback): Parses strict Gemini JSON and extracts deterministic sections without LLM', () => {

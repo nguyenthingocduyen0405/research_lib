@@ -187,6 +187,53 @@ router.post('/:id/summary', async (req, res, next) => {
   }
 });
 
+router.post('/:id/summary/stream', async (req, res, next) => {
+  try {
+    const { language } = await summaryService.assertCanStreamPaperSummary(
+      req.user,
+      req.params.id,
+      req.body?.language || req.query.lang || 'ko'
+    );
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    let closed = false;
+    res.on('close', () => {
+      closed = true;
+    });
+
+    const sendEvent = (event, data) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const finalResult = await summaryService.generatePaperSummary(req.user, req.params.id, {
+        language,
+        force: Boolean(req.body?.force),
+        strict: Boolean(req.body?.strict),
+        stream: true,
+        onPartial: (partial) => sendEvent('partial', partial),
+      });
+      sendEvent('done', finalResult);
+    } catch (streamErr) {
+      sendEvent('error', {
+        code: streamErr.code || 'INTERNAL',
+        message: streamErr.message || 'Summary stream failed.',
+      });
+    } finally {
+      if (!closed && !res.writableEnded) res.end();
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/pdf', async (req, res, next) => {
   try {
     const file = await paperService.getPaperPdfDownload(req.user, req.params.id, req.query.versionId);

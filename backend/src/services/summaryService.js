@@ -6,6 +6,7 @@ import {
   preparePaperTextForSummary,
   buildExtractiveSectionSummary,
   parseGeminiSummaryJson,
+  extractPartialSummaryFromJsonBuffer,
 } from '../utils/sectionParser.js';
 import { recordAudit } from './auditService.js';
 
@@ -26,7 +27,7 @@ const LANGUAGE_INSTRUCTIONS = {
   },
 };
 
-// Single-flight deduplication map: prevents concurrent duplicate Gemini calls for the same paper+lang+hash
+// Single-flight deduplication map: { promise, listeners: Set<fn> }
 const inFlightGenerations = new Map();
 
 // Circuit breaker for global Gemini API quota/rate exhaustion (429 RESOURCE_EXHAUSTED)
@@ -297,6 +298,184 @@ async function callGeminiOnce({ paper, preparedText, language, model, includeThi
   };
 }
 
+/**
+ * Stream structured JSON from Gemini SSE endpoint (`:streamGenerateContent?alt=sse`),
+ * emitting partial `{ overview, sections }` incrementally as each section completes (~1.0-1.5s TTFT).
+ */
+async function callGeminiStreamOnce({
+  paper,
+  preparedText,
+  language,
+  model,
+  onPartial,
+  includeThinkingConfig = true,
+}) {
+  const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash/i.test(model);
+  const body = buildGeminiPayload({
+    paper,
+    preparedText,
+    language,
+    includeThinkingConfig: includeThinkingConfig && supportsZeroThinking,
+  });
+
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'x-goog-api-key': env.geminiApiKey,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(env.geminiTimeoutMs),
+    });
+  } catch (err) {
+    const error = new Error(`Gemini stream timed out or failed: ${err.message}`);
+    error.kind = 'TRANSIENT';
+    error.code = 'NETWORK_OR_TIMEOUT';
+    throw error;
+  }
+
+  if (!response.ok) {
+    const rawText = await response.text().catch(() => '');
+    let json = null;
+    try {
+      json = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      json = null;
+    }
+    const apiStatus = json?.error?.status || '';
+    const apiMsg = json?.error?.message || `HTTP ${response.status}`;
+
+    if (response.status === 400 && includeThinkingConfig && /thinking/i.test(apiMsg)) {
+      return callGeminiStreamOnce({
+        paper,
+        preparedText,
+        language,
+        model,
+        onPartial,
+        includeThinkingConfig: false,
+      });
+    }
+
+    const err = new Error(`Gemini stream API (${model}) error ${response.status}: ${apiMsg}`);
+    if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+      err.kind = 'QUOTA_EXHAUSTED';
+      err.code = 'RESOURCE_EXHAUSTED';
+      const retryHeader = Number.parseInt(response.headers.get('retry-after') || '', 10);
+      err.retryAfterSec = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(300, retryHeader) : 60;
+    } else if (response.status === 401 || response.status === 403) {
+      err.kind = 'AUTH_ERROR';
+      err.code = apiStatus || 'PERMISSION_DENIED';
+    } else if (response.status >= 500) {
+      err.kind = 'TRANSIENT';
+      err.code = apiStatus || `HTTP_${response.status}`;
+    } else {
+      err.kind = 'BAD_REQUEST';
+      err.code = apiStatus || `HTTP_${response.status}`;
+    }
+    throw err;
+  }
+
+  if (!response.body) {
+    const err = new Error('Gemini stream returned empty body.');
+    err.kind = 'TRANSIENT';
+    err.code = 'EMPTY_STREAM';
+    throw err;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let sseBuffer = '';
+  let accumulatedJson = '';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let lastEmittedOverview = '';
+  let lastEmittedSections = 0;
+
+  const processFrame = (frameLine) => {
+    const line = frameLine.trim();
+    if (!line.startsWith('data:')) return;
+    const payloadStr = line.slice(5).trim();
+    if (!payloadStr || payloadStr === '[DONE]') return;
+
+    let frame;
+    try {
+      frame = JSON.parse(payloadStr);
+    } catch {
+      return;
+    }
+
+    if (frame?.usageMetadata) {
+      if (typeof frame.usageMetadata.promptTokenCount === 'number') {
+        inputTokens = frame.usageMetadata.promptTokenCount;
+      }
+      if (typeof frame.usageMetadata.candidatesTokenCount === 'number') {
+        outputTokens = frame.usageMetadata.candidatesTokenCount;
+      }
+    }
+
+    const parts = frame?.candidates?.[0]?.content?.parts || [];
+    let chunkText = '';
+    for (const p of parts) {
+      if (p?.text) chunkText += p.text;
+    }
+    if (!chunkText) return;
+
+    accumulatedJson += chunkText;
+    if (onPartial) {
+      const partial = extractPartialSummaryFromJsonBuffer(accumulatedJson);
+      if (
+        (partial.overview && partial.overview !== lastEmittedOverview) ||
+        partial.sections.length > lastEmittedSections
+      ) {
+        lastEmittedOverview = partial.overview;
+        lastEmittedSections = partial.sections.length;
+        onPartial({
+          overview: partial.overview,
+          sections: partial.sections,
+          model,
+        });
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+      const lines = sseBuffer.split(/\r?\n/);
+      sseBuffer = lines.pop() || '';
+      for (const l of lines) {
+        processFrame(l);
+      }
+    }
+    sseBuffer += decoder.decode();
+    if (sseBuffer.trim()) {
+      for (const l of sseBuffer.split(/\r?\n/)) {
+        processFrame(l);
+      }
+    }
+  } catch (err) {
+    const streamErr = new Error(`Gemini stream interrupted: ${err.message}`);
+    streamErr.kind = 'TRANSIENT';
+    streamErr.code = 'STREAM_INTERRUPTED';
+    throw streamErr;
+  }
+
+  const parsed = parseGeminiSummaryJson(accumulatedJson);
+  return {
+    overview: parsed.overview,
+    sections: parsed.sections,
+    inputTokens,
+    outputTokens,
+    model,
+  };
+}
+
 function buildFallbackPayload(paper, language, warningCode, quota) {
   const extractive = buildExtractiveSectionSummary({
     title: paper.title,
@@ -371,7 +550,7 @@ export async function getPaperSummary(actor, paperId, rawLang = 'ko') {
 export async function generatePaperSummary(
   actor,
   paperId,
-  { language: rawLang = 'ko', force = false, strict = false } = {}
+  { language: rawLang = 'ko', force = false, strict = false, stream = false, onPartial = null } = {}
 ) {
   const language = normalizeLanguage(rawLang);
   const { paper, sourceText, contentHash } = await fetchOwnedPaperForSummary(actor, paperId);
@@ -401,11 +580,29 @@ export async function generatePaperSummary(
     }
   }
 
-  // Layer 2: Single-flight deduplication across concurrent requests
+  // Layer 2: Single-flight deduplication across concurrent requests (fan-out partial updates to all listeners!)
   const flightKey = `${paper.id}:${language}:${contentHash}`;
-  if (inFlightGenerations.has(flightKey)) {
-    return inFlightGenerations.get(flightKey);
+  const existingFlight = inFlightGenerations.get(flightKey);
+  if (existingFlight) {
+    if (onPartial) existingFlight.listeners.add(onPartial);
+    try {
+      return await existingFlight.promise;
+    } finally {
+      if (onPartial) existingFlight.listeners.delete(onPartial);
+    }
   }
+
+  const listeners = new Set();
+  if (onPartial) listeners.add(onPartial);
+  const emitPartial = (payload) => {
+    for (const fn of listeners) {
+      try {
+        fn(payload);
+      } catch {
+        // ignore closed client listener
+      }
+    }
+  };
 
   const runPromise = (async () => {
     const quota = await getUserLlmQuota(actor.id);
@@ -432,7 +629,7 @@ export async function generatePaperSummary(
       return buildFallbackPayload(paper, language, 'LLM_QUOTA_EXHAUSTED', quota);
     }
 
-    // Preprocess & trim references + enforce hard input budget
+    // Preprocess: strip boilerplate headers/footers, numeric table grids, References, and enforce maxChars
     const prepared = preparePaperTextForSummary(sourceText, {
       maxChars: env.geminiMaxInputChars,
     });
@@ -451,12 +648,20 @@ export async function generatePaperSummary(
       // Allow 1 brief retry on transient 503 high-demand spikes (never retries 429 quota errors on the same model)
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         try {
-          result = await callGeminiOnce({
-            paper,
-            preparedText: prepared.text,
-            language,
-            model,
-          });
+          result = stream
+            ? await callGeminiStreamOnce({
+                paper,
+                preparedText: prepared.text,
+                language,
+                model,
+                onPartial: emitPartial,
+              })
+            : await callGeminiOnce({
+                paper,
+                preparedText: prepared.text,
+                language,
+                model,
+              });
           await logLlmUsage({
             userId: actor.id,
             paperId: paper.id,
@@ -558,6 +763,8 @@ export async function generatePaperSummary(
         sectionCount: result.sections.length,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        noiseLinesRemoved: prepared.noiseLinesRemoved,
+        referencesStripped: prepared.referencesStripped,
         truncated: prepared.truncated,
       },
     });
@@ -572,10 +779,25 @@ export async function generatePaperSummary(
     };
   })();
 
-  inFlightGenerations.set(flightKey, runPromise);
+  inFlightGenerations.set(flightKey, { promise: runPromise, listeners });
   try {
     return await runPromise;
   } finally {
     inFlightGenerations.delete(flightKey);
   }
+}
+
+/**
+ * Pre-validate ownership, language, and extractable content BEFORE opening SSE headers,
+ * so 400/403/404 errors still return standard JSON HTTP error envelopes.
+ */
+export async function assertCanStreamPaperSummary(actor, paperId, rawLang = 'ko') {
+  const language = normalizeLanguage(rawLang);
+  const { sourceText } = await fetchOwnedPaperForSummary(actor, paperId);
+  if (!sourceText) {
+    throw Errors.validation(
+      'No extracted PDF text or abstract is available for this paper yet. Wait for PDF processing to complete.'
+    );
+  }
+  return { language };
 }

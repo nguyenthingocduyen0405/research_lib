@@ -290,6 +290,17 @@ export const openApiSpec = {
         },
       },
     },
+    '/papers/{id}/summary/stream': {
+      post: {
+        tags: ['Papers'],
+        summary: 'Stream section-by-section summary via Server-Sent Events (SSE) for ~1.2s TTFT with identical token guards and caching',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: {
+          200: { description: 'SSE stream of partial and done summary events' },
+          403: { description: 'FORBIDDEN' },
+        },
+      },
+    },
     '/papers/{id}/pdf': {
       get: {
         tags: ['Papers'],

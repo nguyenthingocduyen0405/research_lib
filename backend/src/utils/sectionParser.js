@@ -7,12 +7,28 @@
 const REFERENCES_HEADING_RE =
   /(?:^|\n)\s*(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:references|bibliography|acknowledg(?:e)?ments?\s*\n+\s*references|참고\s*문헌)\s*(?:\n|$)/gi;
 
+const BOILERPLATE_LINE_RE =
+  /(?:authorized licensed use limited to|downloaded on .+ from ieee xplore|restrictions apply\.?|permission from ieee must be obtained|©\s*\d{4}\s*(?:ieee|acm)|doi:\s*10\.\d{4,9}\/\S+|^\s*page\s+\d+(?:\s+of\s+\d+)?\s*$|^\s*-\s*\d+\s*-\s*$)/i;
+
 const SECTION_HEADING_RE =
   /^\s*(?:(abstract|초록|요약|introduction|background|related work|motivation|methodology|method|methods|proposed method|system design|architecture|design|implementation|evaluation|experiments|experimental results|results|discussion|limitations|future work|conclusion|conclusions|서론|관련 연구|제안 방법|시스템 설계|구현|실험 결과|평가|결론|한계점)|((?:\d+(?:\.\d+)?|[IVX]{1,4})\.?\s+[A-Z가-힣][^\n]{2,80}))\s*$/i;
 
+function isDenseNumericNoiseLine(line) {
+  const compact = line.replace(/\s+/g, '');
+  if (compact.length < 18) return false;
+  // Never drop lines containing clear natural-language sentences (multiple multi-letter words)
+  const words = line.match(/\b[A-Za-z가-힣]{4,}\b/g) || [];
+  if (words.length >= 4) return false;
+  const nonAlpha = (compact.match(/[^A-Za-z가-힣]/g) || []).length;
+  return nonAlpha / compact.length >= 0.7;
+}
+
 /**
- * Clean extracted PDF text, strip trailing References to save 25-40% tokens,
- * and enforce a hard maxChars budget (preserving head + conclusion tail).
+ * Clean extracted PDF text:
+ * 1) Strip repeated page headers/footers & IEEE/ACM license boilerplate
+ * 2) Strip dense numeric table grids (noise) while preserving all prose results
+ * 3) Strip trailing References starting at the FIRST heading past 50%
+ * 4) Enforce hard maxChars budget (preserving head + conclusion tail)
  */
 export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
   let cleaned = String(rawText || '')
@@ -24,9 +40,10 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
 
   const originalChars = cleaned.length;
   let referencesStripped = false;
+  let noiseLinesRemoved = 0;
 
-  // Strip References / Bibliography starting at the FIRST heading past 50% of the document
-  // (using the first match handles PDFs with running "References" page headers across multiple pages)
+  // Step 1: Strip References / Bibliography starting at the FIRST heading past 50% of the document
+  // (done before header deduplication so running "References" page headers never get stripped prematurely)
   if (cleaned.length > 1200) {
     let firstRefIndex = -1;
     let match;
@@ -41,6 +58,69 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
       cleaned = cleaned.slice(0, firstRefIndex).trim();
       referencesStripped = true;
     }
+  }
+
+  // Step 2: Strip repeated page headers/footers (>= 3 non-consecutive occurrences across pages),
+  // publisher license boilerplate, and dense numeric table grids
+  const rawLines = cleaned.split('\n');
+  if (rawLines.length >= 12) {
+    const linePositions = new Map();
+    const normalizeHeaderKey = (l) =>
+      l
+        .trim()
+        .toLowerCase()
+        .replace(/\b\d+\b/g, '#')
+        .replace(/\s+/g, ' ');
+
+    for (let idx = 0; idx < rawLines.length; idx += 1) {
+      const trimmed = rawLines[idx].trim();
+      if (trimmed.length >= 6 && trimmed.length <= 110 && !SECTION_HEADING_RE.test(trimmed)) {
+        const key = normalizeHeaderKey(trimmed);
+        let posList = linePositions.get(key);
+        if (!posList) {
+          posList = [];
+          linePositions.set(key, posList);
+        }
+        posList.push(idx);
+      }
+    }
+
+    const repeatedHeaderKeys = new Set();
+    for (const [key, posList] of linePositions.entries()) {
+      if (posList.length >= 3) {
+        const avgGap = (posList[posList.length - 1] - posList[0]) / (posList.length - 1);
+        if (avgGap >= 4) {
+          repeatedHeaderKeys.add(key);
+        }
+      }
+    }
+
+    const filteredLines = [];
+    for (const line of rawLines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        filteredLines.push('');
+        continue;
+      }
+      if (BOILERPLATE_LINE_RE.test(trimmed)) {
+        noiseLinesRemoved += 1;
+        continue;
+      }
+      if (trimmed.length >= 6 && trimmed.length <= 110 && !SECTION_HEADING_RE.test(trimmed)) {
+        const key = normalizeHeaderKey(trimmed);
+        if (repeatedHeaderKeys.has(key)) {
+          noiseLinesRemoved += 1;
+          continue;
+        }
+      }
+      if (isDenseNumericNoiseLine(trimmed)) {
+        noiseLinesRemoved += 1;
+        continue;
+      }
+      filteredLines.push(trimmed);
+    }
+
+    cleaned = filteredLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   let truncated = false;
@@ -58,6 +138,7 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
     originalChars,
     finalChars: cleaned.length,
     referencesStripped,
+    noiseLinesRemoved,
     truncated,
   };
 }
@@ -228,4 +309,98 @@ export function parseGeminiSummaryJson(rawText) {
     overview: overview || sections[0].keyPoints[0],
     sections: sections.slice(0, 20),
   };
+}
+
+/**
+ * Safely scan a partially streamed JSON buffer from Gemini and extract:
+ * - Completed "overview" string (if its closing quote has arrived)
+ * - All completed section objects inside "sections": [ {...}, {...} ]
+ * Uses a proper JSON string/escape/brace scanner so quotes or braces inside text never break parsing.
+ */
+export function extractPartialSummaryFromJsonBuffer(rawBuf) {
+  let text = String(rawBuf || '');
+  if (!text) return { overview: '', sections: [] };
+  if (text.trimStart().startsWith('```')) {
+    text = text.replace(/^\s*```(?:json)?\s*/i, '');
+  }
+
+  // 1. Extract completed "overview" JSON string value
+  let overview = '';
+  const overviewKeyMatch = /"overview"\s*:\s*"/.exec(text);
+  if (overviewKeyMatch) {
+    const strStart = overviewKeyMatch.index + overviewKeyMatch[0].length - 1;
+    let escaped = false;
+    for (let i = strStart + 1; i < text.length; i += 1) {
+      const ch = text[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        try {
+          overview = JSON.parse(text.slice(strStart, i + 1)).trim();
+        } catch {
+          overview = '';
+        }
+        break;
+      }
+    }
+  }
+
+  // 2. Extract every completed section object inside "sections": [ ... ]
+  const sections = [];
+  const sectionsKeyMatch = /"sections"\s*:\s*\[/.exec(text);
+  if (sectionsKeyMatch) {
+    let i = sectionsKeyMatch.index + sectionsKeyMatch[0].length;
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let objStart = -1;
+
+    for (; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        if (depth === 0) objStart = i;
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0 && objStart !== -1) {
+          try {
+            const parsedObj = JSON.parse(text.slice(objStart, i + 1));
+            const heading = String(parsedObj?.heading || '').trim();
+            const keyPoints = Array.isArray(parsedObj?.keyPoints)
+              ? parsedObj.keyPoints.map((p) => String(p || '').trim()).filter(Boolean)
+              : [];
+            if (heading && keyPoints.length > 0) {
+              sections.push({ heading, keyPoints: keyPoints.slice(0, 10) });
+            }
+          } catch {
+            // ignore incomplete/malformed chunk
+          }
+          objStart = -1;
+        }
+      } else if (ch === ']' && depth === 0) {
+        break;
+      }
+    }
+  }
+
+  return { overview, sections };
 }

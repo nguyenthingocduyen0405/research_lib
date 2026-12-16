@@ -49,10 +49,10 @@ export const env = {
     ).replace(/\/+$/, '');
   },
   get geminiModel() {
-    return process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+    return process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   },
   get geminiFallbackModel() {
-    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash';
   },
   get geminiMaxInputChars() {
     return parseIntEnv(process.env.GEMINI_MAX_INPUT_CHARS, 60000);
