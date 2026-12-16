@@ -219,12 +219,14 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
 
 async function callGeminiOnce({ paper, preparedText, language, model, includeThinkingConfig = true }) {
   const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:generateContent`;
-  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash/i.test(model);
+  // Only non-lite Flash models need thinkingBudget=0; flash-lite rejects thinkingConfig with 400 INVALID_ARGUMENT
+  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash(?!-lite)/i.test(model);
+  const sentThinkingConfig = includeThinkingConfig && supportsZeroThinking;
   const body = buildGeminiPayload({
     paper,
     preparedText,
     language,
-    includeThinkingConfig: includeThinkingConfig && supportsZeroThinking,
+    includeThinkingConfig: sentThinkingConfig,
   });
 
   let response;
@@ -257,8 +259,8 @@ async function callGeminiOnce({ paper, preparedText, language, model, includeThi
     const apiStatus = json?.error?.status || '';
     const apiMsg = json?.error?.message || `HTTP ${response.status}`;
 
-    // If a custom/older model rejects thinkingConfig with 400, retry cleanly once without it
-    if (response.status === 400 && includeThinkingConfig && /thinking/i.test(apiMsg)) {
+    // If a custom/older model rejects thinkingConfig with 400 (even generic INVALID_ARGUMENT), retry once without it
+    if (response.status === 400 && sentThinkingConfig) {
       return callGeminiOnce({ paper, preparedText, language, model, includeThinkingConfig: false });
     }
 
@@ -311,12 +313,14 @@ async function callGeminiStreamOnce({
   includeThinkingConfig = true,
 }) {
   const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash/i.test(model);
+  // Only non-lite Flash models need thinkingBudget=0; flash-lite rejects thinkingConfig with 400 INVALID_ARGUMENT
+  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash(?!-lite)/i.test(model);
+  const sentThinkingConfig = includeThinkingConfig && supportsZeroThinking;
   const body = buildGeminiPayload({
     paper,
     preparedText,
     language,
-    includeThinkingConfig: includeThinkingConfig && supportsZeroThinking,
+    includeThinkingConfig: sentThinkingConfig,
   });
 
   let response;
@@ -349,7 +353,7 @@ async function callGeminiStreamOnce({
     const apiStatus = json?.error?.status || '';
     const apiMsg = json?.error?.message || `HTTP ${response.status}`;
 
-    if (response.status === 400 && includeThinkingConfig && /thinking/i.test(apiMsg)) {
+    if (response.status === 400 && sentThinkingConfig) {
       return callGeminiStreamOnce({
         paper,
         preparedText,

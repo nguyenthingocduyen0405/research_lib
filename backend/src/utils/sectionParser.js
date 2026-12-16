@@ -5,7 +5,16 @@
  */
 
 const REFERENCES_HEADING_RE =
-  /(?:^|\n)\s*(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:references|bibliography|acknowledg(?:e)?ments?\s*\n+\s*references|참고\s*문헌)\s*(?:\n|$)/gi;
+  /(?:^|\n)\s*(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:references|bibliography|acknowledg(?:e)?ments?\s*\n+\s*references|참\s*고\s*문\s*헌)\s*(?:\n|$)/gi;
+
+// Matches inline References headings in single-line-per-page pdfjs-dist output
+// (e.g., IEEE small-caps "R EFERENCES", all-caps "REFERENCES [1]", Korean "참 고 문 헌")
+const INLINE_REFERENCES_HEADING_RE =
+  /(?:^|\s)(?:(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:R\s+EFERENCES|B\s+IBLIOGRAPHY|참\s*고\s*문\s*헌)\b|(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:REFERENCES|BIBLIOGRAPHY)\s+(?=\[\d+\]|1\.))/g;
+
+// Inline publisher license/copyright footers embedded inside single-line-per-page PDF text
+const INLINE_BOILERPLATE_RE =
+  /(?:(?:\$?\d{1,3}\.\d{2}\s*)?©\s*\d{4}\s*(?:IEEE|ACM)\s*(?:\|\s*DOI:\s*10\.\d{4,9}\/\S+)?\s*)?Authorized licensed use limited to:[^\n]{0,220}?Restrictions apply\.?/gi;
 
 const BOILERPLATE_LINE_RE =
   /(?:authorized licensed use limited to|downloaded on .+ from ieee xplore|restrictions apply\.?|permission from ieee must be obtained|©\s*\d{4}\s*(?:ieee|acm)|doi:\s*10\.\d{4,9}\/\S+|^\s*page\s+\d+(?:\s+of\s+\d+)?\s*$|^\s*-\s*\d+\s*-\s*$)/i;
@@ -25,9 +34,9 @@ function isDenseNumericNoiseLine(line) {
 
 /**
  * Clean extracted PDF text:
- * 1) Strip repeated page headers/footers & IEEE/ACM license boilerplate
- * 2) Strip dense numeric table grids (noise) while preserving all prose results
- * 3) Strip trailing References starting at the FIRST heading past 50%
+ * 1) Strip trailing References starting at the FIRST heading past 50% (both line-delimited & inline pdfjs-dist)
+ * 2) Strip inline IEEE/ACM license/copyright footers safely without dropping surrounding page text
+ * 3) Strip repeated page headers/footers & dense numeric table grids (noise) while preserving all prose results
  * 4) Enforce hard maxChars budget (preserving head + conclusion tail)
  */
 export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
@@ -43,25 +52,45 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
   let noiseLinesRemoved = 0;
 
   // Step 1: Strip References / Bibliography starting at the FIRST heading past 50% of the document
-  // (done before header deduplication so running "References" page headers never get stripped prematurely)
+  // Handles both multi-line PDFs ("References\n") and single-line-per-page pdfjs-dist output ("R EFERENCES", "참 고 문 헌")
   if (cleaned.length > 1200) {
+    const threshold = cleaned.length * 0.5;
     let firstRefIndex = -1;
     let match;
+
     REFERENCES_HEADING_RE.lastIndex = 0;
     while ((match = REFERENCES_HEADING_RE.exec(cleaned)) !== null) {
-      if (match.index >= cleaned.length * 0.5) {
+      if (match.index >= threshold) {
         firstRefIndex = match.index;
         break;
       }
     }
+
+    INLINE_REFERENCES_HEADING_RE.lastIndex = 0;
+    while ((match = INLINE_REFERENCES_HEADING_RE.exec(cleaned)) !== null) {
+      if (match.index >= threshold && (firstRefIndex === -1 || match.index < firstRefIndex)) {
+        firstRefIndex = match.index;
+        break;
+      }
+    }
+
     if (firstRefIndex !== -1) {
       cleaned = cleaned.slice(0, firstRefIndex).trim();
       referencesStripped = true;
     }
   }
 
-  // Step 2: Strip repeated page headers/footers (>= 3 non-consecutive occurrences across pages),
-  // publisher license boilerplate, and dense numeric table grids
+  const preNoiseCleaned = cleaned;
+
+  // Step 2a: Strip inline publisher license/copyright footers embedded inside long page strings
+  cleaned = cleaned.replace(INLINE_BOILERPLATE_RE, () => {
+    noiseLinesRemoved += 1;
+    return ' ';
+  });
+  cleaned = cleaned.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+
+  // Step 2b: Strip repeated page headers/footers (>= 3 non-consecutive occurrences across pages),
+  // short boilerplate lines (<= 220 chars), and dense numeric table grids
   const rawLines = cleaned.split('\n');
   if (rawLines.length >= 12) {
     const linePositions = new Map();
@@ -102,7 +131,7 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
         filteredLines.push('');
         continue;
       }
-      if (BOILERPLATE_LINE_RE.test(trimmed)) {
+      if (trimmed.length <= 220 && BOILERPLATE_LINE_RE.test(trimmed)) {
         noiseLinesRemoved += 1;
         continue;
       }
@@ -121,6 +150,11 @@ export function preparePaperTextForSummary(rawText, { maxChars = 60000 } = {}) {
     }
 
     cleaned = filteredLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // Safety invariant: never wipe out a non-empty paper body via noise heuristics
+  if (!cleaned && preNoiseCleaned) {
+    cleaned = preNoiseCleaned;
   }
 
   let truncated = false;

@@ -196,6 +196,32 @@ test('U8 (Summary Token Protection): Strips repeated headers/footers, numeric ta
   assert.ok(truncated.finalChars <= 1300);
   assert.match(truncated.text, /1\. Introduction/);
   assert.match(truncated.text, /5\. Conclusion/);
+
+  // Regression: single-line-per-page pdfjs-dist output with inline IEEE Xplore license footer & "R EFERENCES"
+  const ieeeFooter =
+    '31.00 ©2026 IEEE | DOI: 10.1109/FCCM68464.2026.00032 Authorized licensed use limited to: Jeonbuk National University. Downloaded on August 15,2026 at 18:38:38 UTC from IEEE Xplore. Restrictions apply.';
+  const ieeePage1 =
+    'I. INTRODUCTION ' +
+    'Reconfigurable FPGA fabrics accelerate robotic autonomy pipelines with microsecond preemption. '.repeat(20) +
+    ieeeFooter;
+  const ieeePage2 =
+    'II. ARCHITECTURE ' +
+    'Shadow state registers and 512-bit DMA checkpointing enable deterministic hardware context switches. '.repeat(20) +
+    ieeeFooter;
+  const ieeePage3 =
+    'III. CONCLUSION ' +
+    'Our monolithic 3D FPGA prototype achieves 50% LUT savings across dynamic workloads. ' +
+    'R EFERENCES [1] A. Smith et al., IEEE FCCM 2024. ' +
+    '[2] B. Lee et al., FPGA 2025. '.repeat(12) +
+    ieeeFooter;
+  const realisticIeee = [ieeePage1, ieeePage2, ieeePage1, ieeePage2, ieeePage3].join('\n\n');
+  const ieeeCleaned = preparePaperTextForSummary(realisticIeee, { maxChars: 60000 });
+  assert.equal(ieeeCleaned.referencesStripped, true);
+  assert.ok(ieeeCleaned.noiseLinesRemoved >= 4);
+  assert.ok(ieeeCleaned.finalChars > 5000);
+  assert.doesNotMatch(ieeeCleaned.text, /Authorized licensed use limited/);
+  assert.doesNotMatch(ieeeCleaned.text, /\[1\] A\. Smith/);
+  assert.match(ieeeCleaned.text, /III\. CONCLUSION/);
 });
 
 test('U10 (SSE Incremental JSON Parser): Safely emits overview and completed sections from partial JSON streams', () => {
