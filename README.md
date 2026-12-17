@@ -2,14 +2,28 @@
 
 ResearchHub is a full-stack academic research paper management web service designed as a **Modular Monolith + Background Worker** system with strict server-side business rules (**R1–R10**), transactional concurrency control, PostgreSQL Full-Text Search, MinIO object storage, BullMQ async PDF processing, and an in-browser PDF.js workspace.
 
+- **Live service (JCloud)**: http://s.jedutools.io:23104 ([API docs](http://s.jedutools.io:23104/api-docs))
+- **Project report (PDF, Korean)**: [`docs/report.pdf`](./docs/report.pdf)
+
+## Tech Stack
+
+| Area | Technology |
+|---|---|
+| Frontend | Vue 3, TypeScript, Vite, PDF.js |
+| Backend & worker | Node.js, Express 5, BullMQ |
+| Data | PostgreSQL 16, Redis 7, MinIO (S3 compatible) |
+| External APIs | Crossref, arXiv, OpenAlex, Google Gemini (optional) |
+| Test & deploy | Node.js test runner, Playwright, Docker Compose, nginx |
+
 ## Core Capabilities
 
-- **User Management & Isolation**: JWT + bcrypt authentication, `USER` / `ADMIN` RBAC, strict per-user resource ownership (`R2`), profile & KO/EN language settings.
+- **User Management & Isolation**: JWT + bcrypt authentication, `USER` / `ADMIN` RBAC, strict per-user resource ownership (`R2`), profile & KO/EN/VI language settings.
 - **Paper & PDF Management**: Single/multi PDF upload, Crossref (DOI) & arXiv API metadata import (never fabricates fake metadata), in-browser **PDF.js** viewer with automatic page tracking, PDF download, multi-version PDF history (`v1, v2, ...`), soft-delete Trash & restore (`R9`), permanent delete with quota reclamation & reconciliation (`R3`), and duplicate detection (`R1`).
 - **AI Section Summary**: The PDF viewer shows a side pane with a section-by-section summary plus the limitations and future work stated by the authors (each with a verified quote) in the selected UI language (KO/EN/VI), streamed from Gemini and cached in PostgreSQL. Without `GEMINI_API_KEY`, or during an API outage, it falls back to an untranslated outline extracted from the PDF.
+- **Academic Metrics**: Citation count and the venue's 2-year mean citedness from OpenAlex, plus a venue rank assigned by internal rules based on CORE. Unknown values stay empty.
 - **Background PDF Pipeline**: Redis + BullMQ worker verifies MinIO object integrity (`HeadObject` + SHA-256), safely parses PDFs via `pdfjs-dist` (`isEvalSupported: false`), extracts page counts/text/embedded metadata, updates PostgreSQL `tsvector` + GIN search index, enforces `UPLOADING → PENDING → PROCESSING → READY | FAILED` (`R5`, `R7`, `R10`), and includes compensation + storage reconciliation.
 - **Organization & Research Notes**: Hierarchical collections with concurrency-safe cycle prevention (`R8`), tags, favorites, reading status (`UNREAD / READING / COMPLETED`) & reading history, structured 8-field + Markdown research notes with optimistic locking (`R6`), paper relations, BibTeX & RIS single/bulk citation export, and a personal research dashboard.
-- **API Docs & UI**: Interactive OpenAPI 3.0 Swagger UI at `/api-docs`, Zotero/Notion-inspired 3-pane Vue 3 + TypeScript UI, Dark/Light mode, KO/EN bilingual support.
+- **API Docs & UI**: Interactive OpenAPI 3.0 Swagger UI at `/api-docs`, Zotero/Notion-inspired 3-pane Vue 3 + TypeScript UI, Dark/Light mode, KO/EN/VI interface.
 
 ## Project Structure
 
@@ -38,6 +52,8 @@ research_lib/
 
 ## Quick Start (Local Development)
 
+Prerequisites: Node.js 22+, Docker with Docker Compose.
+
 ```bash
 # 1. Start PostgreSQL 16, Redis 7, and MinIO
 docker compose up -d --wait postgres redis minio
@@ -47,7 +63,8 @@ cp backend/.env.example backend/.env
 # Edit backend/.env and set a strong random JWT_SECRET
 # Optional: set GEMINI_API_KEY (https://aistudio.google.com/apikey) to enable AI summaries
 
-# 3. Install dependencies, migrate schema, and seed sample research library
+# 3. Install dependencies, create the schema, and insert sample data
+# WARNING: db:reset deletes all existing data in the configured database
 cd backend
 npm install
 npm run db:reset
@@ -69,6 +86,27 @@ npm run dev     # http://localhost:5173
 
 Test account passwords for the deployed service are provided only in the LMS submission.
 
+## Environment Variables
+
+Local development uses `backend/.env` (from `backend/.env.example`); Docker Compose uses the root `.env` (from `.env.example`). Never commit either file.
+
+| Variable | Description |
+|---|---|
+| `DATABASE_URL`, `REDIS_URL` | PostgreSQL and Redis connection strings (`backend/.env` only; Compose builds them) |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | MinIO connection (`backend/.env` only) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database container settings (root `.env` only) |
+| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | MinIO container account (root `.env` only) |
+| `MINIO_BUCKET` | Bucket that stores the PDFs |
+| `JWT_SECRET`, `JWT_EXPIRES_IN` | Token signing key (32+ random characters) and lifetime |
+| `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD` | Passwords for the sample accounts (empty = random) |
+| `DEFAULT_QUOTA_BYTES`, `MAX_FILE_SIZE_BYTES` | Storage quota per user and maximum PDF size |
+| `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX` | Request limit per client (`backend/.env` only) |
+| `CORS_ORIGIN` | Allowed frontend origin |
+| `GEMINI_API_KEY` | Optional. Enables AI summaries |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Primary and fallback model |
+| `GEMINI_DAILY_USER_LIMIT`, `GEMINI_DAILY_USER_TOKEN_BUDGET` | Daily AI limits per user |
+| `NGINX_PORT` | Public port of the Docker deployment (default `8080`) |
+
 ## Full Stack Deployment (Docker Compose / JCloud)
 
 ```bash
@@ -76,6 +114,8 @@ cp .env.example .env
 # Generate strong random passwords and JWT_SECRET before deploying
 docker compose up -d --build
 docker compose exec backend npm run db:migrate
+# Sample accounts and papers (run once, on an empty database)
+docker compose exec -e SEED_USER_PASSWORD=... -e SEED_ADMIN_PASSWORD=... backend npm run db:seed
 curl http://127.0.0.1:8080/api/health
 ```
 
