@@ -203,8 +203,13 @@ router.post('/:id/summary/stream', async (req, res, next) => {
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
     let closed = false;
+    // SSE comment lines keep nginx (120s read timeout) from dropping the stream during slow retries
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(': ping\n\n');
+    }, 15000);
     res.on('close', () => {
       closed = true;
+      clearInterval(heartbeat);
     });
 
     const sendEvent = (event, data) => {
@@ -227,6 +232,7 @@ router.post('/:id/summary/stream', async (req, res, next) => {
         message: streamErr.message || 'Summary stream failed.',
       });
     } finally {
+      clearInterval(heartbeat);
       if (!closed && !res.writableEnded) res.end();
     }
   } catch (err) {

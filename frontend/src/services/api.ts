@@ -28,6 +28,7 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'researchhub_jwt';
+const STREAM_STALL_MS = 45000;
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -228,8 +229,24 @@ export const api = {
       }
     };
 
+    // The server pings every 15s, so a long silence means the connection is dead
+    const readOrTimeout = async () => {
+      let timer = 0;
+      const stalled = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('Summary stream stalled.')), STREAM_STALL_MS);
+      });
+      try {
+        return await Promise.race([reader.read(), stalled]);
+      } catch (err) {
+        reader.cancel().catch(() => {});
+        throw err;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await readOrTimeout();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const blocks = buffer.split(/\r?\n\r?\n/);

@@ -703,7 +703,7 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
   process.env.GEMINI_API_KEY = 'test-secret-gemini-key';
   process.env.GEMINI_API_BASE_URL = `http://127.0.0.1:${mockPort}/v1beta/models`;
   process.env.GEMINI_MODEL = 'gemini-3.5-flash-lite';
-  process.env.GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash';
+  process.env.GEMINI_FALLBACK_MODEL = 'gemini-3.6-flash';
   process.env.GEMINI_DAILY_USER_LIMIT = '10';
   resetSummaryRuntimeState();
 
@@ -777,7 +777,7 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
     assert.equal(en1.json.summary.language, 'en');
     assert.equal(geminiCallCount, 2);
 
-    // 6. Primary model 429 -> automatically falls back to gemini-3.5-flash and succeeds
+    // 6. Primary model 429 -> automatically falls back to gemini-3.6-flash and succeeds
     mockMode = 'primary_429';
     modelsHit.length = 0;
     const genKoFallbackModel = await ctx.apiFetch(`/api/papers/${pid}/summary`, {
@@ -787,8 +787,8 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
     });
     assert.equal(genKoFallbackModel.status, 200);
     assert.equal(genKoFallbackModel.json.fallback, false);
-    assert.equal(genKoFallbackModel.json.summary.model, 'gemini-3.5-flash');
-    assert.deepEqual(modelsHit, ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+    assert.equal(genKoFallbackModel.json.summary.model, 'gemini-3.6-flash');
+    assert.deepEqual(modelsHit, ['gemini-3.5-flash-lite', 'gemini-3.6-flash']);
 
     // 6b. SSE Streaming endpoint: Bob rejected with 403 JSON; Alice receives incremental partial + done events
     mockMode = 'ok';
@@ -883,5 +883,111 @@ test('T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight 
     }
     resetSummaryRuntimeState();
     await new Promise((resolve) => mockGemini.close(resolve));
+  }
+});
+
+test('T13 (Gemini Failure Modes): truncated output is salvaged, invalid key is reported as auth error, dropped streams are retried', async () => {
+  let mockMode = 'max_tokens';
+  const requests = [];
+  const full = JSON.stringify({
+    overview: 'Overview sentence.',
+    sections: [
+      { heading: '1. Introduction', keyPoints: ['Complete point.'] },
+      { heading: '2. Method', keyPoints: ['Second complete point.'] },
+      { heading: '3. Conclusion', keyPoints: ['This one is cut off mid-sentence.'] },
+    ],
+  });
+  const cutText = full.slice(0, full.indexOf('cut off'));
+
+  const mock = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    requests.push({ url: req.url, body: JSON.parse(raw) });
+    const isStream = req.url.includes(':streamGenerateContent');
+
+    if (mockMode === 'bad_key') {
+      // Exact shape returned by the live Gemini API for an invalid key
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        error: {
+          code: 400,
+          message: 'API key not valid. Please pass a valid API key.',
+          status: 'INVALID_ARGUMENT',
+          details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }],
+        },
+      }));
+      return;
+    }
+
+    const dropped = mockMode === 'drop_once' && requests.length === 1;
+    const frame = {
+      candidates: [{
+        content: { parts: [{ text: mockMode === 'max_tokens' || dropped ? cutText : full }] },
+        ...(dropped ? {} : { finishReason: mockMode === 'max_tokens' ? 'MAX_TOKENS' : 'STOP' }),
+      }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50, thoughtsTokenCount: 7 },
+    };
+    res.writeHead(200, { 'Content-Type': isStream ? 'text/event-stream' : 'application/json' });
+    res.end(isStream ? `data: ${JSON.stringify(frame)}\n\n` : JSON.stringify(frame));
+  });
+  await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
+
+  const overrides = {
+    GEMINI_API_KEY: 'test-secret-gemini-key',
+    GEMINI_API_BASE_URL: `http://127.0.0.1:${mock.address().port}/v1beta/models`,
+    GEMINI_MODEL: 'gemini-3.6-flash',
+    GEMINI_FALLBACK_MODEL: 'gemini-3.5-flash-lite',
+    GEMINI_DAILY_USER_LIMIT: '100',
+  };
+  const prevEnv = Object.fromEntries(Object.keys(overrides).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, overrides);
+  resetSummaryRuntimeState();
+
+  try {
+    const pdfBuf = buildSamplePdfBuffer({
+      title: 'Failure Mode Paper',
+      pages: ['1. Introduction\nThis paper studies how summaries behave when the model output is incomplete.'],
+    });
+    const up = await ctx.uploadPdf(aliceToken, pdfBuf, 'failure-modes.pdf');
+    const pid = up.json.paper.id;
+    await ctx.waitForPaperStatus(aliceToken, pid, 'READY');
+    const post = (path, body) => ctx.apiFetch(`/api/papers/${pid}/${path}`, { method: 'POST', token: aliceToken, body });
+
+    for (const path of ['summary', 'summary/stream']) {
+      requests.length = 0;
+      const res = await post(path, { language: 'en', force: true });
+      const json = path === 'summary' ? res.json : JSON.parse(res.json.split('event: done\ndata: ')[1]);
+      assert.equal(json.fallback, false);
+      assert.deepEqual(json.summary.sections.map((s) => s.heading), ['1. Introduction', '2. Method']);
+      assert.equal(json.summary.truncated, true);
+      assert.equal(json.summary.outputTokens, 57); // thinking tokens included
+      assert.equal(requests.length, 1);
+    }
+    const config = requests[0].body.generationConfig;
+    assert.deepEqual(config.thinkingConfig, { thinkingLevel: 'minimal' });
+    assert.equal('temperature' in config, false);
+
+    mockMode = 'bad_key';
+    requests.length = 0;
+    const badKey = await post('summary', { language: 'vi' });
+    assert.equal(badKey.json.fallback, true);
+    assert.equal(badKey.json.warningCode, 'LLM_AUTH_ERROR');
+    assert.equal(requests.length, 1); // no pointless retry with the same bad key
+
+    mockMode = 'drop_once';
+    requests.length = 0;
+    const retried = await post('summary/stream', { language: 'ko' });
+    const done = JSON.parse(retried.json.split('event: done\ndata: ')[1]);
+    assert.equal(done.fallback, false);
+    assert.equal(done.summary.sections.length, 3);
+    assert.equal(done.summary.truncated, false);
+    assert.equal(requests.length, 2);
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetSummaryRuntimeState();
+    await new Promise((resolve) => mock.close(resolve));
   }
 });

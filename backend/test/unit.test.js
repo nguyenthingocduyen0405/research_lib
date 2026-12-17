@@ -224,6 +224,29 @@ test('U8 (Summary Token Protection): Strips repeated headers/footers, numeric ta
   assert.match(ieeeCleaned.text, /III\. CONCLUSION/);
 });
 
+test('U12 (Extractive Headings): figure labels are not headings, Conclusion is kept, and "References [ 1 ]" is stripped', () => {
+  const body = 'The system handles many concurrent requests with predictable latency. '.repeat(6);
+  const headings = Array.from({ length: 16 }, (_, i) => `${i + 1} Topic Number${i + 1}\n${body}`);
+  const ext = buildExtractiveSectionSummary({
+    fullText: `1 Introduction\n${body}\n2 slots future used\n34 layers 28.54 25.03\n${body}\n${headings
+      .slice(1)
+      .join('\n')}\n17 Conclusion\n${body} References [ 1 ] Jimmy Lei Ba. Layer normalization. 2016.`,
+  });
+  const names = ext.sections.map((s) => s.heading);
+  assert.equal(names[0], '1 Introduction');
+  assert.ok(!names.some((n) => /slots|layers/.test(n)));
+  assert.equal(names.at(-1), '17 Conclusion');
+  assert.doesNotMatch(JSON.stringify(ext), /Jimmy Lei Ba/);
+});
+
+test('U11 (Korean References): strips inline Korean references heading without cutting body text', () => {
+  const body = '본 논문은 대규모 언어 모델 서빙의 메모리 단편화 문제를 해결한다. '.repeat(40);
+  const cleaned = preparePaperTextForSummary(`${body}결론 처리량이 향상되었다. 참 고 문 헌 [1] 홍길동, 논문지, 2024.`);
+  assert.equal(cleaned.referencesStripped, true);
+  assert.doesNotMatch(cleaned.text, /홍길동/);
+  assert.match(cleaned.text, /처리량이 향상되었다/);
+});
+
 test('U10 (SSE Incremental JSON Parser): Safely emits overview and completed sections from partial JSON streams', () => {
   const chunk1 = '{"overview":"Core \\"quoted\\" overview {v1}.","sections":[{"heading":"1. Intro","keyPoints":["Point A"';
   const p1 = extractPartialSummaryFromJsonBuffer(chunk1);

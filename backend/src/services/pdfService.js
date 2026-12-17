@@ -31,9 +31,11 @@ export async function extractPdfContent(buffer) {
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
       const pageText = textContent.items
-        .map((item) => ('str' in item ? item.str : ''))
+        // Keep line breaks: section headings are only recognizable on their own line
+        .map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : ''))
         .join(' ')
-        .replace(/\s+/g, ' ')
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n[ \n]*/g, '\n')
         .trim();
       if (pageText) {
         textParts.push(pageText);

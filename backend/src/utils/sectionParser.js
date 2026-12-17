@@ -10,7 +10,7 @@ const REFERENCES_HEADING_RE =
 // Matches inline References headings in single-line-per-page pdfjs-dist output
 // (e.g., IEEE small-caps "R EFERENCES", all-caps "REFERENCES [1]", Korean "참 고 문 헌")
 const INLINE_REFERENCES_HEADING_RE =
-  /(?:^|\s)(?:(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:R\s+EFERENCES|B\s+IBLIOGRAPHY|참\s*고\s*문\s*헌)\b|(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:REFERENCES|BIBLIOGRAPHY)\s+(?=\[\d+\]|1\.))/g;
+  /(?:^|\s)(?:(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:R\s+EFERENCES|B\s+IBLIOGRAPHY)\b|(?:(?:\d+\.?|[IVX]+\.?)\s+)?참\s*고\s*문\s*헌(?=\s|$|\[|\d)|(?:(?:\d+\.?|[IVX]+\.?)\s+)?(?:REFERENCES|BIBLIOGRAPHY|References|Bibliography)\s+(?=\[\s*\d+\s*\]|1\.\s))/g;
 
 // Inline publisher license/copyright footers embedded inside single-line-per-page PDF text
 const INLINE_BOILERPLATE_RE =
@@ -219,6 +219,20 @@ export function buildExtractiveSectionSummary({ title = '', abstract = '', fullT
 
   let currentHeading = null;
   let currentBuffer = [];
+  let lastSectionNumber = 0;
+
+  // Figure labels and footnotes ("2 slots future used", "34 layers 28.54") also start with a number:
+  // a real numbered heading is capitalized, has no closing period, and continues the section order
+  const isHeading = (line) => {
+    if (line.length > 90 || !SECTION_HEADING_RE.test(line)) return false;
+    const numbered = line.match(/^(\d+)(?:\.\d+)*\.?\s+(.*)$/);
+    if (!numbered) return true;
+    const major = Number(numbered[1]);
+    if (!/^[A-Z가-힣]/.test(numbered[2]) || numbered[2].endsWith('.')) return false;
+    if (major < lastSectionNumber || major > lastSectionNumber + 1) return false;
+    lastSectionNumber = major;
+    return true;
+  };
 
   const flushSection = () => {
     const body = currentBuffer.join(' ').trim();
@@ -237,7 +251,7 @@ export function buildExtractiveSectionSummary({ title = '', abstract = '', fullT
     const line = rawLine.trim();
     if (!line) continue;
 
-    if (line.length <= 90 && SECTION_HEADING_RE.test(line)) {
+    if (isHeading(line)) {
       flushSection();
       currentHeading = line.replace(/\s+/g, ' ').trim();
       currentBuffer = [];
@@ -276,7 +290,7 @@ export function buildExtractiveSectionSummary({ title = '', abstract = '', fullT
     }
   }
 
-  const cappedSections = sections.slice(0, 14);
+  const cappedSections = sections.slice(0, 40);
   const overview =
     (abstract && extractSentences(abstract, 2).join(' ')) ||
     (cappedSections[0]?.keyPoints?.[0]) ||

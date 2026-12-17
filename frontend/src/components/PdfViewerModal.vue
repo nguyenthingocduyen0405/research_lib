@@ -41,6 +41,10 @@ const summaryFallback = ref(false);
 const summaryWarningCode = ref<string | null>(null);
 const summaryError = ref('');
 const summaryHasContent = ref(true);
+const summaryPdfProcessing = ref(false);
+const summaryKeptPrevious = ref(false);
+const summaryJustFinished = ref(false);
+const summaryElapsedSec = ref(0);
 const summaryQuota = ref<LlmQuotaInfo | null>(null);
 const collapsedSections = ref<Record<number, boolean>>({});
 const copiedSummary = ref(false);
@@ -53,6 +57,24 @@ let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let saveTimer: number | null = null;
 let summaryRequestSeq = 0;
 let summaryAbort: AbortController | null = null;
+let summaryPollTimer: number | null = null;
+let summaryElapsedTimer: number | null = null;
+
+function stopSummaryClock() {
+  if (summaryElapsedTimer) window.clearInterval(summaryElapsedTimer);
+  summaryElapsedTimer = null;
+}
+
+function startSummaryClock() {
+  stopSummaryClock();
+  const startedAt = Date.now();
+  summaryElapsedSec.value = 0;
+  summaryElapsedTimer = window.setInterval(() => {
+    summaryElapsedSec.value = Math.floor((Date.now() - startedAt) / 1000);
+  }, 1000);
+}
+
+const PDF_PROCESSING_STATUSES = ['UPLOADING', 'PENDING', 'PROCESSING'];
 
 function startReaderResize(e: PointerEvent) {
   if (!readerBodyRef.value) return;
@@ -100,8 +122,23 @@ async function loadOrGenerateSummary(force = false) {
     summaryAbort.abort();
     summaryAbort = null;
   }
+  if (summaryPollTimer) {
+    window.clearTimeout(summaryPollTimer);
+    summaryPollTimer = null;
+  }
   const reqId = ++summaryRequestSeq;
   const targetLang = lang.value;
+  // A failed regeneration must not replace a good AI summary with the extractive outline
+  const previous =
+    summaryData.value?.provider === 'gemini' &&
+    summaryData.value.id !== null &&
+    summaryData.value.language === targetLang
+      ? summaryData.value
+      : null;
+  summaryKeptPrevious.value = false;
+  summaryJustFinished.value = false;
+  stopSummaryClock();
+  summaryPdfProcessing.value = false;
   summaryLoading.value = true;
   summaryStreaming.value = false;
   summaryError.value = '';
@@ -125,6 +162,11 @@ async function loadOrGenerateSummary(force = false) {
 
       if (cachedRes.hasContent === false) {
         summaryData.value = null;
+        // The worker is still extracting text: check again until it is ready
+        if (PDF_PROCESSING_STATUSES.includes(cachedRes.processingStatus || '')) {
+          summaryPdfProcessing.value = true;
+          summaryPollTimer = window.setTimeout(() => loadOrGenerateSummary(false), 3000);
+        }
         return;
       }
     }
@@ -133,6 +175,7 @@ async function loadOrGenerateSummary(force = false) {
     summaryCached.value = false;
     summaryFallback.value = false;
     summaryStreaming.value = true;
+    startSummaryClock();
 
     const controller = new AbortController();
     summaryAbort = controller;
@@ -163,15 +206,21 @@ async function loadOrGenerateSummary(force = false) {
       }
     );
     if (reqId !== summaryRequestSeq) return;
-    summaryData.value = genRes.summary;
-    summaryCached.value = genRes.cached;
-    summaryFallback.value = genRes.fallback;
+    const keepPrevious = genRes.fallback && previous !== null;
+    summaryData.value = keepPrevious ? previous : genRes.summary;
+    summaryCached.value = keepPrevious || genRes.cached;
+    summaryFallback.value = genRes.fallback && !keepPrevious;
+    summaryKeptPrevious.value = keepPrevious;
+    summaryJustFinished.value = !genRes.fallback;
     summaryWarningCode.value = genRes.warningCode;
     summaryQuota.value = genRes.quota;
     collapsedSections.value = {};
   } catch (err) {
     if (reqId !== summaryRequestSeq) return;
     if (err instanceof DOMException && err.name === 'AbortError') return;
+    // Drop half-streamed content: show the last complete summary, or only the error
+    summaryData.value = previous;
+    summaryCached.value = previous !== null;
     if (err instanceof ApiError) {
       summaryError.value = formatApiError(err.code, err.message);
     } else {
@@ -181,6 +230,7 @@ async function loadOrGenerateSummary(force = false) {
     if (reqId === summaryRequestSeq) {
       summaryLoading.value = false;
       summaryStreaming.value = false;
+      stopSummaryClock();
       summaryAbort = null;
     }
   }
@@ -300,6 +350,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (saveTimer) window.clearTimeout(saveTimer);
+  if (summaryPollTimer) window.clearTimeout(summaryPollTimer);
+  stopSummaryClock();
+  summaryRequestSeq += 1; // stops a pending cache check from starting a generation after close
   if (summaryAbort) summaryAbort.abort();
   if (pdfDoc) pdfDoc.destroy();
 });
@@ -315,8 +368,11 @@ watch(
   }
 );
 
-watch(lang, () => {
-  if (showSummary.value) {
+// Also covers a language change made while the pane was hidden
+let summaryRequestedLang = lang.value;
+watch([lang, showSummary], () => {
+  if (showSummary.value && summaryRequestedLang !== lang.value) {
+    summaryRequestedLang = lang.value;
     loadOrGenerateSummary(false);
   }
 });
@@ -396,6 +452,9 @@ watch(lang, () => {
               <span class="badge">{{ activeLangLabel }}</span>
               <span v-if="summaryStreaming" class="badge badge-pending">{{ t('summaryStreamingBadge') }}</span>
               <span v-else-if="summaryCached" class="badge badge-ready">{{ t('summaryCachedBadge') }}</span>
+              <span v-else-if="summaryJustFinished && summaryData" class="badge badge-ready" data-testid="summary-done-badge">
+                ✓ {{ t('summaryDoneBadge') }} ({{ summaryData.sections.length }})
+              </span>
               <span v-else-if="summaryFallback" class="badge badge-warning">{{ t('summaryFallbackBadge') }}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 6px">
@@ -408,37 +467,46 @@ watch(lang, () => {
                 data-testid="regenerate-summary-btn"
                 @click="loadOrGenerateSummary(true)"
               >
-                {{ summaryLoading ? t('refreshingMetrics') : t('summaryRegenerate') }}
+                {{ summaryLoading ? t('summaryStreamingBadge') : t('summaryRegenerate') }}
               </button>
             </div>
           </div>
 
+          <!-- Stays above the scroll area so it is visible wherever the reader is -->
+          <div v-if="summaryStreaming" class="summary-progress" data-testid="summary-progress">
+            <span class="summary-spinner" aria-hidden="true" />
+            <div style="flex: 1; min-width: 0">
+              <div role="status" style="font-weight: 600">
+                {{ summaryData?.sections.length ? t('summaryWritingSections') : t('summaryReadingPaper') }}
+              </div>
+              <div style="font-size: 12px; color: var(--text-muted)">
+                {{ t('summarySectionsDone') }}: {{ summaryData?.sections.length || 0 }} · {{ summaryElapsedSec }}s
+                <template v-if="summaryElapsedSec >= 20"> · {{ t('summarySlowHint') }}</template>
+              </div>
+            </div>
+          </div>
+
           <div class="pdf-summary-scroll">
-            <div v-if="summaryError" class="alert alert-error">
+            <div v-if="summaryError" class="alert alert-error" data-testid="summary-error">
               <span>{{ summaryError }}</span>
+              <button class="btn btn-sm" @click="loadOrGenerateSummary(false)">{{ t('summaryRetry') }}</button>
             </div>
 
             <div v-if="summaryWarningCode" class="alert alert-warning" data-testid="summary-warning-banner">
               <span>
-                {{ t(`warn_${summaryWarningCode}`) }}
+                {{ summaryKeptPrevious ? t('summaryKeptPrevious') : t(`warn_${summaryWarningCode}`) }}
                 <template v-if="summaryQuota && summaryQuota.cooldownSeconds > 0">
                   ({{ t('summaryCooldownPrefix') }}: {{ summaryQuota.cooldownSeconds }}s)
-                  <div
-                v-if="summaryStreaming"
-                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
-              >
-                {{ t('summaryGenerating') }}
-              </div>
-            </template>
+                </template>
               </span>
             </div>
 
-            <div v-if="summaryLoading && !summaryData" class="card" style="text-align: center; padding: 28px 16px; color: var(--text-muted)">
-              {{ t('summaryGenerating') }}
-            </div>
+            <template v-if="summaryLoading && !summaryData">
+              <div v-for="n in 3" :key="n" class="summary-skeleton" aria-hidden="true"><i /><i /><i /></div>
+            </template>
 
             <div v-else-if="!summaryHasContent" class="card" style="color: var(--text-subtle); font-size: 13px">
-              {{ t('summaryNoContent') }}
+              {{ summaryPdfProcessing ? t('summaryPdfProcessing') : t('summaryNoContent') }}
             </div>
 
             <template v-else-if="summaryData">
@@ -473,12 +541,8 @@ watch(lang, () => {
                   <li v-for="(pt, pIdx) in sec.keyPoints" :key="pIdx">{{ pt }}</li>
                 </ul>
               </div>
-              <div
-                v-if="summaryStreaming"
-                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
-              >
-                {{ t('summaryGenerating') }}
-              </div>
+              <!-- Placeholder for the section being written: the summary is not finished yet -->
+              <div v-if="summaryStreaming" class="summary-skeleton" aria-hidden="true"><i /><i /><i /></div>
             </template>
           </div>
 
@@ -488,20 +552,8 @@ watch(lang, () => {
                 {{ summaryData.model }}
                 <template v-if="summaryData.inputTokens || summaryData.outputTokens">
                   · {{ t('summaryTokensLabel') }}: {{ (summaryData.inputTokens + summaryData.outputTokens).toLocaleString() }}
-                  <div
-                v-if="summaryStreaming"
-                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
-              >
-                {{ t('summaryGenerating') }}
-              </div>
-            </template>
-                <div
-                v-if="summaryStreaming"
-                style="text-align: center; font-size: 12px; color: var(--text-subtle); padding: 6px"
-              >
-                {{ t('summaryGenerating') }}
-              </div>
-            </template>
+                </template>
+              </template>
             </span>
             <span v-if="summaryQuota" data-testid="summary-quota-footer">
               {{ t('summaryQuotaLabel') }}: {{ summaryQuota.usedToday }} / {{ summaryQuota.dailyLimit }}

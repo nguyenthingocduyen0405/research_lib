@@ -6,6 +6,7 @@ ResearchHub is a full-stack academic research paper management web service desig
 
 - **User Management & Isolation**: JWT + bcrypt authentication, `USER` / `ADMIN` RBAC, strict per-user resource ownership (`R2`), profile & KO/EN language settings.
 - **Paper & PDF Management**: Single/multi PDF upload, Crossref (DOI) & arXiv API metadata import (never fabricates fake metadata), in-browser **PDF.js** viewer with automatic page tracking, PDF download, multi-version PDF history (`v1, v2, ...`), soft-delete Trash & restore (`R9`), permanent delete with quota reclamation & reconciliation (`R3`), and duplicate detection (`R1`).
+- **AI Section Summary**: The PDF viewer shows a side pane with a section-by-section summary in the selected UI language (KO/EN/VI), streamed from Gemini and cached in PostgreSQL. Without `GEMINI_API_KEY`, or during an API outage, it falls back to an untranslated outline extracted from the PDF.
 - **Background PDF Pipeline**: Redis + BullMQ worker verifies MinIO object integrity (`HeadObject` + SHA-256), safely parses PDFs via `pdfjs-dist` (`isEvalSupported: false`), extracts page counts/text/embedded metadata, updates PostgreSQL `tsvector` + GIN search index, enforces `UPLOADING → PENDING → PROCESSING → READY | FAILED` (`R5`, `R7`, `R10`), and includes compensation + storage reconciliation.
 - **Organization & Research Notes**: Hierarchical collections with concurrency-safe cycle prevention (`R8`), tags, favorites, reading status (`UNREAD / READING / COMPLETED`) & reading history, structured 8-field + Markdown research notes with optimistic locking (`R6`), paper relations, BibTeX & RIS single/bulk citation export, and a personal research dashboard.
 - **API Docs & UI**: Interactive OpenAPI 3.0 Swagger UI at `/api-docs`, Zotero/Notion-inspired 3-pane Vue 3 + TypeScript UI, Dark/Light mode, KO/EN bilingual support.
@@ -44,6 +45,7 @@ docker compose up -d --wait postgres redis minio
 # 2. Configure backend environment
 cp backend/.env.example backend/.env
 # Edit backend/.env and set a strong random JWT_SECRET
+# Optional: set GEMINI_API_KEY (https://aistudio.google.com/apikey) to enable AI summaries
 
 # 3. Install dependencies, migrate schema, and seed sample research library
 cd backend
@@ -80,7 +82,9 @@ See [`docs/deployment.md`](./docs/deployment.md) for JCloud Ubuntu 24.04 deploym
 ## Running Automated Verification
 
 ```bash
-# Unit (5) + Integration (10) + Concurrency/Fault-Injection/Outbox (8) = 23 tests
+# Unit (12) + Integration (13) + Concurrency/Fault-Injection/Outbox (8) + Load (1) = 34 tests
+# WARNING: tests drop all tables and empty the MinIO bucket configured in backend/.env.
+# Point DATABASE_URL, REDIS_URL and MINIO_BUCKET at separate test resources to keep your data.
 cd backend
 npm test
 

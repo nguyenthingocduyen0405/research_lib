@@ -52,13 +52,13 @@ export const env = {
     return process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   },
   get geminiFallbackModel() {
-    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash';
+    return process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
   },
   get geminiMaxInputChars() {
-    return parseIntEnv(process.env.GEMINI_MAX_INPUT_CHARS, 60000);
+    return parseIntEnv(process.env.GEMINI_MAX_INPUT_CHARS, 120000);
   },
   get geminiMaxOutputTokens() {
-    return parseIntEnv(process.env.GEMINI_MAX_OUTPUT_TOKENS, 4096);
+    return parseIntEnv(process.env.GEMINI_MAX_OUTPUT_TOKENS, 8192);
   },
   get geminiDailyUserLimit() {
     return parseIntEnv(process.env.GEMINI_DAILY_USER_LIMIT, 20);

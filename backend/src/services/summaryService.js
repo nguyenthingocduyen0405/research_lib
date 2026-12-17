@@ -15,7 +15,7 @@ const SUPPORTED_LANGUAGES = new Set(['ko', 'en', 'vi']);
 const LANGUAGE_INSTRUCTIONS = {
   ko: {
     name: 'Korean (한국어)',
-    rule: 'Write ALL section headings (you may keep original English technical terms in parentheses when helpful), the overview, and EVERY bullet point in natural, clear academic Korean (한국어).',
+    rule: 'Translate EVERY section heading, keeping its number and the original in parentheses, e.g. "1. 서론 (Introduction)". Write the overview and EVERY bullet point in natural, clear academic Korean (한국어).',
   },
   en: {
     name: 'English',
@@ -23,7 +23,7 @@ const LANGUAGE_INSTRUCTIONS = {
   },
   vi: {
     name: 'Vietnamese (Tiếng Việt)',
-    rule: 'Write ALL section headings (you may keep original English technical terms in parentheses when helpful), the overview, and EVERY bullet point in natural, accurate academic Vietnamese (Tiếng Việt).',
+    rule: 'Translate EVERY section heading, keeping its number and the original in parentheses, e.g. "1. Giới thiệu (Introduction)". Write the overview and EVERY bullet point in natural, accurate academic Vietnamese (Tiếng Việt).',
   },
 };
 
@@ -72,7 +72,7 @@ export async function getUserLlmQuota(userId) {
   const res = await pool.query(
     `SELECT
        COUNT(*) FILTER (WHERE status = 'SUCCESS')::int AS used_today,
-       COALESCE(SUM(input_tokens + output_tokens) FILTER (WHERE status = 'SUCCESS'), 0)::int AS tokens_used_today
+       COALESCE(SUM(input_tokens + output_tokens), 0)::int AS tokens_used_today
      FROM llm_usage_logs
      WHERE user_id = $1
        AND created_at >= date_trunc('day', now())`,
@@ -156,7 +156,84 @@ async function fetchOwnedPaperForSummary(actor, paperId) {
   return { paper, sourceText, contentHash };
 }
 
-function buildGeminiPayload({ paper, preparedText, language, includeThinkingConfig = true }) {
+/**
+ * Pick the lowest-latency thinking setting each model family accepts.
+ * flash-lite already defaults to minimal thinking, so it needs no explicit config.
+ */
+export function resolveThinkingConfig(model) {
+  if (/^gemini-2\.5-flash(?!-lite)/i.test(model)) return { thinkingBudget: 0 };
+  if (/^gemini-3(?:\.\d+)?-flash(?!-lite)/i.test(model)) return { thinkingLevel: 'minimal' };
+  return null;
+}
+
+/** Thinking tokens are billed as output, so they count toward the user's daily token budget. */
+function countOutputTokens(usage) {
+  return Number(usage?.candidatesTokenCount || 0) + Number(usage?.thoughtsTokenCount || 0);
+}
+
+/** Map a non-2xx Gemini response to an Error carrying `kind`/`code` for retry & fallback decisions. */
+function buildGeminiHttpError(response, json, model) {
+  const apiStatus = json?.error?.status || '';
+  const apiMsg = json?.error?.message || `HTTP ${response.status}`;
+  // Google reports an invalid or expired key as 400 INVALID_ARGUMENT + reason API_KEY_INVALID, not 401
+  const isKeyInvalid =
+    (json?.error?.details || []).some((d) => d?.reason === 'API_KEY_INVALID') ||
+    /api key (?:not valid|expired)/i.test(apiMsg);
+
+  const err = new Error(`Gemini API (${model}) error ${response.status}: ${apiMsg}`);
+  if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
+    err.kind = 'QUOTA_EXHAUSTED';
+    err.code = 'RESOURCE_EXHAUSTED';
+    const retryHeader = Number.parseInt(response.headers.get('retry-after') || '', 10);
+    err.retryAfterSec = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(300, retryHeader) : 60;
+  } else if (isKeyInvalid || response.status === 401 || response.status === 403) {
+    err.kind = 'AUTH_ERROR';
+    err.code = isKeyInvalid ? 'API_KEY_INVALID' : apiStatus || 'PERMISSION_DENIED';
+  } else if (response.status >= 500) {
+    err.kind = 'TRANSIENT';
+    err.code = apiStatus || `HTTP_${response.status}`;
+  } else {
+    err.kind = 'BAD_REQUEST';
+    err.code = apiStatus || `HTTP_${response.status}`;
+  }
+  return err;
+}
+
+/**
+ * Validate the final model text. When the output hit the token cap (MAX_TOKENS) the JSON is cut
+ * mid-way, so keep every section that completed and flag the summary as truncated.
+ */
+function finalizeGeminiResult({ text, finishReason, inputTokens, outputTokens, model }) {
+  try {
+    const parsed = parseGeminiSummaryJson(text);
+    return { ...parsed, inputTokens, outputTokens, model, outputTruncated: false };
+  } catch (parseErr) {
+    if (finishReason === 'MAX_TOKENS') {
+      const partial = extractPartialSummaryFromJsonBuffer(text);
+      if (partial.sections.length > 0) {
+        return {
+          overview: partial.overview || partial.sections[0].keyPoints[0],
+          sections: partial.sections,
+          inputTokens,
+          outputTokens,
+          model,
+          outputTruncated: true,
+        };
+      }
+    }
+    const err = new Error(
+      `Gemini (${model}) returned an unusable summary (finishReason=${finishReason || 'none'}): ${parseErr.message}`
+    );
+    // No finishReason means the response was cut off in transit: worth one retry
+    err.kind = finishReason ? 'BAD_RESPONSE' : 'TRANSIENT';
+    err.code = finishReason && finishReason !== 'STOP' ? finishReason : 'INVALID_RESPONSE';
+    err.inputTokens = inputTokens;
+    err.outputTokens = outputTokens;
+    throw err;
+  }
+}
+
+function buildGeminiPayload({ paper, preparedText, language, thinkingConfig = null }) {
   const langSpec = LANGUAGE_INSTRUCTIONS[language];
 
   const prompt = [
@@ -167,7 +244,7 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
     `1. Follow ALL major sections actually present in the paper in order (e.g., Abstract, 1. Introduction, 2. Background/Related Work, 3. Proposed Method/Architecture, 4. Implementation/Evaluation/Experimental Results, 5. Limitations/Discussion, 6. Conclusion). Do NOT skip major sections.`,
     `2. Under each section, include 3 to 6 concise, high-information bullet points (keyPoints) capturing core ideas, technical mechanisms, key equations/algorithms conceptually, and concrete quantitative results reported by the authors.`,
     `3. Write a 2-3 sentence "overview" capturing the core problem, proposed approach, and main result.`,
-    `4. Ground EVERY statement strictly in the provided paper text. NEVER invent metrics, benchmarks, or sections not present in the paper.`,
+    `4. Ground EVERY statement strictly in the provided paper text. NEVER invent metrics, benchmarks, or sections not present in the paper. If the paper has no heading for a section (for example, no Conclusion), leave that section out.`,
     ``,
     `Paper Metadata:`,
     `- Title: ${paper.title}`,
@@ -181,7 +258,6 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
     .join('\n');
 
   const generationConfig = {
-    temperature: 0.2,
     maxOutputTokens: env.geminiMaxOutputTokens,
     responseMimeType: 'application/json',
     responseSchema: {
@@ -207,8 +283,8 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
     },
   };
 
-  if (includeThinkingConfig) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  if (thinkingConfig) {
+    generationConfig.thinkingConfig = thinkingConfig;
   }
 
   return {
@@ -219,14 +295,12 @@ function buildGeminiPayload({ paper, preparedText, language, includeThinkingConf
 
 async function callGeminiOnce({ paper, preparedText, language, model, includeThinkingConfig = true }) {
   const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:generateContent`;
-  // Only non-lite Flash models need thinkingBudget=0; flash-lite rejects thinkingConfig with 400 INVALID_ARGUMENT
-  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash(?!-lite)/i.test(model);
-  const sentThinkingConfig = includeThinkingConfig && supportsZeroThinking;
+  const thinkingConfig = includeThinkingConfig ? resolveThinkingConfig(model) : null;
   const body = buildGeminiPayload({
     paper,
     preparedText,
     language,
-    includeThinkingConfig: sentThinkingConfig,
+    thinkingConfig,
   });
 
   let response;
@@ -256,48 +330,27 @@ async function callGeminiOnce({ paper, preparedText, language, model, includeThi
   }
 
   if (!response.ok) {
-    const apiStatus = json?.error?.status || '';
-    const apiMsg = json?.error?.message || `HTTP ${response.status}`;
+    const httpErr = buildGeminiHttpError(response, json, model);
 
     // If a custom/older model rejects thinkingConfig with 400 (even generic INVALID_ARGUMENT), retry once without it
-    if (response.status === 400 && sentThinkingConfig) {
+    if (httpErr.kind === 'BAD_REQUEST' && response.status === 400 && thinkingConfig) {
       return callGeminiOnce({ paper, preparedText, language, model, includeThinkingConfig: false });
     }
 
-    const err = new Error(`Gemini API (${model}) error ${response.status}: ${apiMsg}`);
-    if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
-      err.kind = 'QUOTA_EXHAUSTED';
-      err.code = 'RESOURCE_EXHAUSTED';
-      const retryHeader = Number.parseInt(response.headers.get('retry-after') || '', 10);
-      err.retryAfterSec = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(300, retryHeader) : 60;
-    } else if (response.status === 401 || response.status === 403) {
-      err.kind = 'AUTH_ERROR';
-      err.code = apiStatus || 'PERMISSION_DENIED';
-    } else if (response.status >= 500) {
-      err.kind = 'TRANSIENT';
-      err.code = apiStatus || `HTTP_${response.status}`;
-    } else {
-      err.kind = 'BAD_REQUEST';
-      err.code = apiStatus || `HTTP_${response.status}`;
-    }
-    throw err;
+    throw httpErr;
   }
 
   const candidate = json?.candidates?.[0];
   const parts = candidate?.content?.parts || [];
   const outputText = parts.map((p) => p?.text || '').join('').trim();
-  const parsed = parseGeminiSummaryJson(outputText);
 
-  const inputTokens = Number(json?.usageMetadata?.promptTokenCount || 0);
-  const outputTokens = Number(json?.usageMetadata?.candidatesTokenCount || 0);
-
-  return {
-    overview: parsed.overview,
-    sections: parsed.sections,
-    inputTokens,
-    outputTokens,
+  return finalizeGeminiResult({
+    text: outputText,
+    finishReason: candidate?.finishReason || json?.promptFeedback?.blockReason || '',
+    inputTokens: Number(json?.usageMetadata?.promptTokenCount || 0),
+    outputTokens: countOutputTokens(json?.usageMetadata),
     model,
-  };
+  });
 }
 
 /**
@@ -313,14 +366,12 @@ async function callGeminiStreamOnce({
   includeThinkingConfig = true,
 }) {
   const url = `${env.geminiApiBaseUrl}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-  // Only non-lite Flash models need thinkingBudget=0; flash-lite rejects thinkingConfig with 400 INVALID_ARGUMENT
-  const supportsZeroThinking = /^gemini-(?:[23](?:\.\d+)?-)?flash(?!-lite)/i.test(model);
-  const sentThinkingConfig = includeThinkingConfig && supportsZeroThinking;
+  const thinkingConfig = includeThinkingConfig ? resolveThinkingConfig(model) : null;
   const body = buildGeminiPayload({
     paper,
     preparedText,
     language,
-    includeThinkingConfig: sentThinkingConfig,
+    thinkingConfig,
   });
 
   let response;
@@ -350,10 +401,9 @@ async function callGeminiStreamOnce({
     } catch {
       json = null;
     }
-    const apiStatus = json?.error?.status || '';
-    const apiMsg = json?.error?.message || `HTTP ${response.status}`;
+    const httpErr = buildGeminiHttpError(response, json, model);
 
-    if (response.status === 400 && sentThinkingConfig) {
+    if (httpErr.kind === 'BAD_REQUEST' && response.status === 400 && thinkingConfig) {
       return callGeminiStreamOnce({
         paper,
         preparedText,
@@ -364,23 +414,7 @@ async function callGeminiStreamOnce({
       });
     }
 
-    const err = new Error(`Gemini stream API (${model}) error ${response.status}: ${apiMsg}`);
-    if (response.status === 429 || apiStatus === 'RESOURCE_EXHAUSTED') {
-      err.kind = 'QUOTA_EXHAUSTED';
-      err.code = 'RESOURCE_EXHAUSTED';
-      const retryHeader = Number.parseInt(response.headers.get('retry-after') || '', 10);
-      err.retryAfterSec = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(300, retryHeader) : 60;
-    } else if (response.status === 401 || response.status === 403) {
-      err.kind = 'AUTH_ERROR';
-      err.code = apiStatus || 'PERMISSION_DENIED';
-    } else if (response.status >= 500) {
-      err.kind = 'TRANSIENT';
-      err.code = apiStatus || `HTTP_${response.status}`;
-    } else {
-      err.kind = 'BAD_REQUEST';
-      err.code = apiStatus || `HTTP_${response.status}`;
-    }
-    throw err;
+    throw httpErr;
   }
 
   if (!response.body) {
@@ -396,6 +430,7 @@ async function callGeminiStreamOnce({
   let accumulatedJson = '';
   let inputTokens = 0;
   let outputTokens = 0;
+  let finishReason = '';
   let lastEmittedOverview = '';
   let lastEmittedSections = 0;
 
@@ -416,10 +451,10 @@ async function callGeminiStreamOnce({
       if (typeof frame.usageMetadata.promptTokenCount === 'number') {
         inputTokens = frame.usageMetadata.promptTokenCount;
       }
-      if (typeof frame.usageMetadata.candidatesTokenCount === 'number') {
-        outputTokens = frame.usageMetadata.candidatesTokenCount;
-      }
+      outputTokens = Math.max(outputTokens, countOutputTokens(frame.usageMetadata));
     }
+    finishReason =
+      frame?.candidates?.[0]?.finishReason || frame?.promptFeedback?.blockReason || finishReason;
 
     const parts = frame?.candidates?.[0]?.content?.parts || [];
     let chunkText = '';
@@ -470,14 +505,7 @@ async function callGeminiStreamOnce({
     throw streamErr;
   }
 
-  const parsed = parseGeminiSummaryJson(accumulatedJson);
-  return {
-    overview: parsed.overview,
-    sections: parsed.sections,
-    inputTokens,
-    outputTokens,
-    model,
-  };
+  return finalizeGeminiResult({ text: accumulatedJson, finishReason, inputTokens, outputTokens, model });
 }
 
 function buildFallbackPayload(paper, language, warningCode, quota) {
@@ -694,8 +722,12 @@ export async function generatePaperSummary(
             provider: 'gemini',
             model,
             status: isQuota ? 'QUOTA_EXHAUSTED' : 'FAILED',
+            inputTokens: err.inputTokens,
+            outputTokens: err.outputTokens,
             errorCode: err.code || err.kind || 'UNKNOWN',
           });
+          // Server log only: the message holds Gemini's reason, never the API key
+          console.warn(`[summary] ${model} failed (${err.kind || 'UNKNOWN'}): ${err.message}`);
           break;
         }
       }
@@ -752,7 +784,7 @@ export async function generatePaperSummary(
         result.model,
         result.inputTokens,
         result.outputTokens,
-        prepared.truncated,
+        prepared.truncated || result.outputTruncated,
       ]
     );
 
@@ -770,6 +802,7 @@ export async function generatePaperSummary(
         noiseLinesRemoved: prepared.noiseLinesRemoved,
         referencesStripped: prepared.referencesStripped,
         truncated: prepared.truncated,
+        outputTruncated: result.outputTruncated,
       },
     });
 
