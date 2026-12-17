@@ -896,6 +896,10 @@ test('T13 (Gemini Failure Modes): truncated output is salvaged, invalid key is r
       { heading: '2. Method', keyPoints: ['Second complete point.'] },
       { heading: '3. Conclusion', keyPoints: ['This one is cut off mid-sentence.'] },
     ],
+    outlook: {
+      limitations: [{ point: 'Invented', quote: 'this sentence is not in the uploaded paper at all' }],
+      futureWork: [{ point: 'Real', quote: 'summaries behave when the model output is incomplete' }],
+    },
   });
   const cutText = full.slice(0, full.indexOf('cut off'));
 
@@ -960,6 +964,7 @@ test('T13 (Gemini Failure Modes): truncated output is salvaged, invalid key is r
       assert.equal(json.fallback, false);
       assert.deepEqual(json.summary.sections.map((s) => s.heading), ['1. Introduction', '2. Method']);
       assert.equal(json.summary.truncated, true);
+      assert.equal(json.summary.outlook, null);
       assert.equal(json.summary.outputTokens, 57); // thinking tokens included
       assert.equal(requests.length, 1);
     }
@@ -981,6 +986,9 @@ test('T13 (Gemini Failure Modes): truncated output is salvaged, invalid key is r
     assert.equal(done.fallback, false);
     assert.equal(done.summary.sections.length, 3);
     assert.equal(done.summary.truncated, false);
+    const cached = await ctx.apiFetch(`/api/papers/${pid}/summary?lang=ko`, { token: aliceToken });
+    assert.equal(cached.json.summary.outlook.limitations, null);
+    assert.equal(cached.json.summary.outlook.futureWork.length, 1);
     assert.equal(requests.length, 2);
   } finally {
     for (const [k, v] of Object.entries(prevEnv)) {

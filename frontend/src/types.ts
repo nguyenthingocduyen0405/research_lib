@@ -210,6 +210,17 @@ export interface PaperSummarySection {
   keyPoints: string[];
 }
 
+export interface OutlookItem {
+  point: string;
+  quote: string;
+}
+
+/** A null list means "could not be determined"; an empty list means the paper states none. */
+export interface PaperOutlook {
+  limitations: OutlookItem[] | null;
+  futureWork: OutlookItem[] | null;
+}
+
 export interface PaperSummary {
   id: number | null;
   paperId: number;
@@ -217,6 +228,7 @@ export interface PaperSummary {
   language: Lang;
   overview: string;
   sections: PaperSummarySection[];
+  outlook: PaperOutlook | null;
   provider: string;
   model: string;
   inputTokens: number;

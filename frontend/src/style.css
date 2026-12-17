@@ -747,6 +747,34 @@ a:hover {
   background: var(--surface);
 }
 
+.summary-outlook {
+  border-left: 3px solid var(--accent);
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.summary-outlook-title {
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.summary-outlook-note {
+  padding: 4px 14px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.summary-quote {
+  margin-top: 2px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
 .summary-progress {
   display: flex;
   align-items: center;

@@ -22,6 +22,7 @@ import {
   buildExtractiveSectionSummary,
   parseGeminiSummaryJson,
   extractPartialSummaryFromJsonBuffer,
+  verifyOutlookQuotes,
 } from '../src/utils/sectionParser.js';
 
 test('U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files', () => {
@@ -222,6 +223,21 @@ test('U8 (Summary Token Protection): Strips repeated headers/footers, numeric ta
   assert.doesNotMatch(ieeeCleaned.text, /Authorized licensed use limited/);
   assert.doesNotMatch(ieeeCleaned.text, /\[1\] A\. Smith/);
   assert.match(ieeeCleaned.text, /III\. CONCLUSION/);
+});
+
+test('U13 (Outlook Verification): keeps real quotes, drops invented ones, and separates "none" from "unknown"', () => {
+  const source = 'We presented a mid-\ndleware. Future work is planned: we want to minimize communication over- head for smaller messages.';
+  const parse = (outlook) =>
+    parseGeminiSummaryJson(JSON.stringify({ overview: 'o', sections: [{ heading: 'h', keyPoints: ['k'] }], outlook })).outlook;
+  const real = { point: 'Reduce overhead', quote: 'we want to minimize communication overhead for smaller messages' };
+  const fake = { point: 'Port to ASIC', quote: 'we plan to port the whole design to an ASIC' };
+
+  assert.deepEqual(verifyOutlookQuotes(parse({ limitations: [], futureWork: [real, fake] }), source), {
+    limitations: [],
+    futureWork: [real],
+  });
+  assert.equal(verifyOutlookQuotes(parse({ limitations: [fake], futureWork: [] }), source).limitations, null);
+  assert.equal(verifyOutlookQuotes(parse(undefined), source), null);
 });
 
 test('U12 (Extractive Headings): figure labels are not headings, Conclusion is kept, and "References [ 1 ]" is stripped', () => {

@@ -344,6 +344,9 @@ CREATE TABLE IF NOT EXISTS paper_summaries (
   UNIQUE (paper_id, language, content_hash)
 );
 
+-- { limitations: [{ point, quote }], futureWork: [...] }; NULL = not analyzed (older summaries)
+ALTER TABLE paper_summaries ADD COLUMN IF NOT EXISTS outlook JSONB;
+
 CREATE INDEX IF NOT EXISTS idx_paper_summaries_paper_lang
   ON paper_summaries (paper_id, language, updated_at DESC);
 

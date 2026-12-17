@@ -7,6 +7,7 @@ import {
   buildExtractiveSectionSummary,
   parseGeminiSummaryJson,
   extractPartialSummaryFromJsonBuffer,
+  verifyOutlookQuotes,
 } from '../utils/sectionParser.js';
 import { recordAudit } from './auditService.js';
 
@@ -55,6 +56,7 @@ function serializeSummaryRow(row) {
     language: row.language,
     overview: row.overview || '',
     sections: Array.isArray(row.sections) ? row.sections : [],
+    outlook: row.outlook || null,
     provider: row.provider,
     model: row.model,
     inputTokens: Number(row.input_tokens || 0),
@@ -156,6 +158,12 @@ async function fetchOwnedPaperForSummary(actor, paperId) {
   return { paper, sourceText, contentHash };
 }
 
+const OUTLOOK_ITEM_SCHEMA = {
+  type: 'OBJECT',
+  required: ['point', 'quote'],
+  properties: { point: { type: 'STRING' }, quote: { type: 'STRING' } },
+};
+
 /**
  * Pick the lowest-latency thinking setting each model family accepts.
  * flash-lite already defaults to minimal thinking, so it needs no explicit config.
@@ -214,6 +222,7 @@ function finalizeGeminiResult({ text, finishReason, inputTokens, outputTokens, m
         return {
           overview: partial.overview || partial.sections[0].keyPoints[0],
           sections: partial.sections,
+          outlook: null,
           inputTokens,
           outputTokens,
           model,
@@ -245,6 +254,11 @@ function buildGeminiPayload({ paper, preparedText, language, thinkingConfig = nu
     `2. Under each section, include 3 to 6 concise, high-information bullet points (keyPoints) capturing core ideas, technical mechanisms, key equations/algorithms conceptually, and concrete quantitative results reported by the authors.`,
     `3. Write a 2-3 sentence "overview" capturing the core problem, proposed approach, and main result.`,
     `4. Ground EVERY statement strictly in the provided paper text. NEVER invent metrics, benchmarks, or sections not present in the paper. If the paper has no heading for a section (for example, no Conclusion), leave that section out.`,
+    `5. Fill "outlook" by scanning the WHOLE paper, since these statements are often inside the Conclusion, Discussion, Evaluation or Method sections:`,
+    `   - "limitations": limitations, assumptions or weaknesses of THIS work that the authors themselves state. The weakness must still remain in the final system. Do NOT list weaknesses of prior work, a problem the paper then solves, the reason for a design choice, or a favorable condition. When unsure, leave it out.`,
+    `   - "futureWork": what the authors say they plan, or leave open, for future research.`,
+    `   - "point": one sentence in the target language. "quote": the supporting text copied EXACTLY, character for character, from the paper in its original language (one contiguous fragment of 6 to 30 words, no ellipsis, never translated).`,
+    `   - If the authors state none, return an empty array. Never infer, guess or suggest your own.`,
     ``,
     `Paper Metadata:`,
     `- Title: ${paper.title}`,
@@ -262,7 +276,8 @@ function buildGeminiPayload({ paper, preparedText, language, thinkingConfig = nu
     responseMimeType: 'application/json',
     responseSchema: {
       type: 'OBJECT',
-      required: ['overview', 'sections'],
+      required: ['overview', 'sections', 'outlook'],
+      propertyOrdering: ['overview', 'sections', 'outlook'],
       properties: {
         overview: { type: 'STRING' },
         sections: {
@@ -277,6 +292,14 @@ function buildGeminiPayload({ paper, preparedText, language, thinkingConfig = nu
                 items: { type: 'STRING' },
               },
             },
+          },
+        },
+        outlook: {
+          type: 'OBJECT',
+          required: ['limitations', 'futureWork'],
+          properties: {
+            limitations: { type: 'ARRAY', items: OUTLOOK_ITEM_SCHEMA },
+            futureWork: { type: 'ARRAY', items: OUTLOOK_ITEM_SCHEMA },
           },
         },
       },
@@ -523,6 +546,7 @@ function buildFallbackPayload(paper, language, warningCode, quota) {
       language,
       overview: extractive.overview,
       sections: extractive.sections,
+      outlook: null,
       provider: 'extractive-fallback',
       model: 'deterministic-section-parser',
       inputTokens: 0,
@@ -755,13 +779,15 @@ export async function generatePaperSummary(
       return buildFallbackPayload(paper, language, warnCode, freshQuota);
     }
 
+    const outlook = verifyOutlookQuotes(result.outlook, prepared.text, sourceText);
+
     // Persist real Gemini summary in PostgreSQL cache (never caches fallbacks!)
     const savedRes = await pool.query(
       `INSERT INTO paper_summaries (
          paper_id, paper_version_id, owner_id, language, content_hash,
-         overview, sections, provider, model, input_tokens, output_tokens, truncated
+         overview, sections, provider, model, input_tokens, output_tokens, truncated, outlook
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, 'gemini', $8, $9, $10, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, 'gemini', $8, $9, $10, $11, $12::jsonb)
        ON CONFLICT (paper_id, language, content_hash) DO UPDATE SET
          paper_version_id = EXCLUDED.paper_version_id,
          overview = EXCLUDED.overview,
@@ -771,6 +797,7 @@ export async function generatePaperSummary(
          input_tokens = EXCLUDED.input_tokens,
          output_tokens = EXCLUDED.output_tokens,
          truncated = EXCLUDED.truncated,
+         outlook = EXCLUDED.outlook,
          updated_at = now()
        RETURNING *`,
       [
@@ -785,6 +812,7 @@ export async function generatePaperSummary(
         result.inputTokens,
         result.outputTokens,
         prepared.truncated || result.outputTruncated,
+        outlook ? JSON.stringify(outlook) : null,
       ]
     );
 

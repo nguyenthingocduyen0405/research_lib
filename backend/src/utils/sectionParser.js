@@ -356,7 +356,53 @@ export function parseGeminiSummaryJson(rawText) {
   return {
     overview: overview || sections[0].keyPoints[0],
     sections: sections.slice(0, 20),
+    outlook: parseOutlook(parsed.outlook),
   };
+}
+
+const OUTLOOK_KEYS = ['limitations', 'futureWork'];
+
+function parseOutlook(raw) {
+  if (!raw || !OUTLOOK_KEYS.every((key) => Array.isArray(raw[key]))) return null;
+  return Object.fromEntries(
+    OUTLOOK_KEYS.map((key) => [
+      key,
+      raw[key]
+        .map((item) => ({
+          point: String(item?.point || '').trim(),
+          quote: String(item?.quote || '').trim(),
+        }))
+        .filter((item) => item.point)
+        .slice(0, 8),
+    ])
+  );
+}
+
+// Compare letters and digits only: PDF text has stray spaces, line breaks and hyphenation
+const normalizeForMatch = (text) =>
+  String(text || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Keep only limitations/future work whose quote really appears in the paper.
+ * A list whose items were all rejected becomes null ("unknown"), so the UI never claims
+ * "the paper does not mention it" because of a bad quote.
+ */
+export function verifyOutlookQuotes(outlook, ...sourceTexts) {
+  if (!outlook) return null;
+  const haystacks = sourceTexts.map(normalizeForMatch);
+  const isQuoted = (quote) => {
+    const needle = normalizeForMatch(quote);
+    return needle.length >= 12 && haystacks.some((text) => text.includes(needle));
+  };
+  return Object.fromEntries(
+    OUTLOOK_KEYS.map((key) => {
+      const verified = outlook[key].filter((item) => isQuoted(item.quote));
+      return [key, outlook[key].length > 0 && verified.length === 0 ? null : verified];
+    })
+  );
 }
 
 /**

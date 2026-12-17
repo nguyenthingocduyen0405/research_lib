@@ -53,6 +53,23 @@ const activeLangLabel = computed(
   () => langOptions.find((o) => o.code === lang.value)?.label || lang.value.toUpperCase()
 );
 
+const outlookGroups = computed(() => {
+  const summary = summaryData.value;
+  if (!summary || summary.provider !== 'gemini' || summaryStreaming.value) return [];
+  return [
+    { key: 'limitations', title: t('outlookLimitations'), items: summary.outlook?.limitations ?? null },
+    { key: 'futureWork', title: t('outlookFutureWork'), items: summary.outlook?.futureWork ?? null },
+  ].map((group) => ({
+    ...group,
+    note:
+      group.items === null
+        ? t(summary.outlook ? 'outlookUnverified' : 'outlookMissing')
+        : group.items.length === 0
+          ? t(summary.truncated ? 'outlookNoneTruncated' : 'outlookNone')
+          : '',
+  }));
+});
+
 let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let saveTimer: number | null = null;
 let summaryRequestSeq = 0;
@@ -194,6 +211,7 @@ async function loadOrGenerateSummary(force = false) {
             language: targetLang,
             overview: partial.overview || '',
             sections: partial.sections || [],
+            outlook: null,
             provider: 'gemini',
             model: partial.model || 'gemini-3.5-flash-lite',
             inputTokens: 0,
@@ -246,6 +264,13 @@ async function copySummaryMarkdown() {
     ...summaryData.value.sections.flatMap((sec) => [
       `## ${sec.heading}`,
       ...sec.keyPoints.map((pt) => `- ${pt}`),
+      '',
+    ]),
+    ...outlookGroups.value.flatMap((group) => [
+      `## ${group.title}`,
+      ...(group.items?.length
+        ? group.items.map((item) => `- ${item.point}\n  > ${item.quote}`)
+        : [group.note]),
       '',
     ]),
   ];
@@ -540,6 +565,19 @@ watch([lang, showSummary], () => {
                 <ul v-show="!collapsedSections[idx]" class="summary-section-list">
                   <li v-for="(pt, pIdx) in sec.keyPoints" :key="pIdx">{{ pt }}</li>
                 </ul>
+              </div>
+              <!-- Limitations & future work, each backed by a verified quote from the paper -->
+              <div v-if="outlookGroups.length" class="summary-section-card summary-outlook" data-testid="summary-outlook">
+                <div v-for="group in outlookGroups" :key="group.key" :data-testid="`outlook-${group.key}`">
+                  <div class="summary-outlook-title">{{ group.title }}</div>
+                  <ul v-if="group.items?.length" class="summary-section-list">
+                    <li v-for="(item, iIdx) in group.items" :key="iIdx">
+                      {{ item.point }}
+                      <div class="summary-quote">“{{ item.quote }}”</div>
+                    </li>
+                  </ul>
+                  <div v-else class="summary-outlook-note">{{ group.note }}</div>
+                </div>
               </div>
               <!-- Placeholder for the section being written: the summary is not finished yet -->
               <div v-if="summaryStreaming" class="summary-skeleton" aria-hidden="true"><i /><i /><i /></div>
