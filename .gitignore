@@ -10,3 +10,5 @@ coverage/
 test-results/
 playwright-report/
 .vite/
+tools/.demo-tmp/
+tools/.demo-error.png

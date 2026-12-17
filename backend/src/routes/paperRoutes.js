@@ -203,10 +203,10 @@ router.post('/:id/summary/stream', async (req, res, next) => {
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
     let closed = false;
-    // SSE comment lines keep nginx (120s read timeout) from dropping the stream during slow retries
+    // SSE comment lines keep proxies from dropping a quiet stream and let the browser detect a dead one
     const heartbeat = setInterval(() => {
       if (!closed && !res.writableEnded) res.write(': ping\n\n');
-    }, 15000);
+    }, 5000);
     res.on('close', () => {
       closed = true;
       clearInterval(heartbeat);

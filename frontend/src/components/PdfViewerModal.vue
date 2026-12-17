@@ -134,7 +134,7 @@ function toggleSection(idx: number) {
   };
 }
 
-async function loadOrGenerateSummary(force = false) {
+async function loadOrGenerateSummary(force = false, isRecovery = false) {
   if (summaryAbort) {
     summaryAbort.abort();
     summaryAbort = null;
@@ -236,6 +236,12 @@ async function loadOrGenerateSummary(force = false) {
   } catch (err) {
     if (reqId !== summaryRequestSeq) return;
     if (err instanceof DOMException && err.name === 'AbortError') return;
+    // The connection broke, not the AI: the server still finishes and saves the summary.
+    // Loading again returns the saved one or joins the running generation, at no extra AI cost.
+    if (!(err instanceof ApiError) && !force && !isRecovery) {
+      await loadOrGenerateSummary(false, true);
+      return;
+    }
     // Drop half-streamed content: show the last complete summary, or only the error
     summaryData.value = previous;
     summaryCached.value = previous !== null;

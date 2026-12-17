@@ -28,7 +28,7 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'researchhub_jwt';
-const STREAM_STALL_MS = 45000;
+const STREAM_STALL_MS = 15000;
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -229,7 +229,7 @@ export const api = {
       }
     };
 
-    // The server pings every 15s, so a long silence means the connection is dead
+    // The server pings every 5s, so a long silence means the connection is dead
     const readOrTimeout = async () => {
       let timer = 0;
       const stalled = new Promise<never>((_, reject) => {
