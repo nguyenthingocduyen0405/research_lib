@@ -1,582 +1,383 @@
+// Records the narrated demo video against the live deployment (real app, real AI).
+// Usage: DEMO_EMAIL=... DEMO_PASSWORD=... DEMO_PDF=paper.pdf node record-demo.mjs [output.mp4]
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { buildSamplePdfBuffer } from '../backend/src/utils/samplePdf.js';
+import ffmpegStatic from 'ffmpeg-static';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const workDir = path.join(__dirname, '.demo-tmp');
-const outMp4 = path.join(rootDir, 'docs', 'demo-video.mp4');
-const JCLOUD_URL = process.env.DEPLOY_URL || 'http://s.jedutools.io:23104';
+const outMp4 = path.resolve(process.argv[2] || path.join(rootDir, 'docs', 'demo-video.mp4'));
+const BASE = (process.env.DEPLOY_URL || 'http://s.jedutools.io:23104').replace(/\/$/, '');
+const FFMPEG = process.env.FFMPEG_BIN || ffmpegStatic;
+const { DEMO_EMAIL, DEMO_PASSWORD, DEMO_PDF } = process.env;
+if (!DEMO_EMAIL || !DEMO_PASSWORD || !DEMO_PDF) {
+  throw new Error('Set DEMO_EMAIL, DEMO_PASSWORD and DEMO_PDF.');
+}
 
-const FFMPEG = process.env.FFMPEG_BIN || 'ffmpeg';
+// Page area 1920x920 between a URL strip (top) and a subtitle strip (bottom) => 1920x1080
+const VIEW = { width: 1536, height: 736 };
+// A slow AI answer (API overload) makes a long silent wait, so that take is discarded
+const MAX_AI_SECONDS = Number(process.env.MAX_AI_SECONDS || 14);
+const TTS_RATE = Number(process.env.TTS_RATE || 1);
 
-const SCENES = [
-  {
-    id: '01-intro',
-    caption: 'ResearchHub — 개인 연구 논문 관리 웹서비스 (JCloud 배포 시연)',
-    narration:
-      '안녕하세요. 웹서비스설계 텀 프로젝트, 개인 연구 논문 관리 웹서비스 리서치허브 시연을 시작하겠습니다. 제이클라우드 서버에 배포된 실제 환경에서 정상 흐름, 예외 처리, 그리고 규칙을 검사하는 서버 코드와 데이터베이스 반영 과정을 차례로 보여드리겠습니다.',
-  },
-  {
-    id: '02-login',
-    caption: '1. JCloud 외부 접속 로그인 및 3단 워크스페이스 · 대시보드 확인',
-    narration:
-      '제이클라우드 공개 주소로 접속해 시연 계정으로 로그인합니다. 로그인하면 계층형 컬렉션, 태그, 논문 목록, 상세 인스펙터로 구성된 워크스페이스와 대시보드에서 전체 논문, 읽기 현황, 스토리지 사용량을 확인할 수 있습니다.',
-  },
-  {
-    id: '03-pdf',
-    caption: '2. 브라우저 내장 PDF.js 뷰어 열람 및 읽기 페이지 자동 추적',
-    narration:
-      '논문을 선택해 피디에프 보기를 누르면, 서버가 소유권을 검증한 뒤 민아이오에서 스트리밍한 피디에프를 브라우저에서 바로 렌더링합니다. 다음 페이지로 이동하면 현재 페이지와 읽기 진행률이 데이터베이스에 자동 저장됩니다.',
-  },
-  {
-    id: '04-upload',
-    caption: '3. 정상 흐름: PDF 업로드 → BullMQ 워커 처리 → FTS 본문 검색 → 새로고침 유지',
-    narration:
-      '이제 새 피디에프를 업로드합니다. 서버는 용량 쿼터 행 잠금과 피디에프 헤더 검증을 거친 뒤 민아이오에 저장하고, 레디스 불엠큐 워커가 비동기로 텍스트를 추출해 전문 검색 인덱스를 갱신합니다. 본문 단어 검색과 새로고침 후에도 결과가 그대로 유지됩니다.',
-  },
-  {
-    id: '05-r1',
-    caption: '4. 대표 예외 R1: 동일 PDF 중복 업로드 시도 → 409 DUPLICATE_PAPER 차단',
-    narration:
-      '대표 예외로 방금 올린 것과 동일한 피디에프를 다시 업로드해 보겠습니다. 서버가 계산한 샤256 해시가 데이터베이스의 부분 유일 인덱스에 걸려 409 중복 논문 오류와 함께 즉시 거절됩니다.',
-  },
-  {
-    id: '06-r6',
-    caption: '5. 대표 예외 R6: 연구 노트 동시 수정 → 낙관적 잠금 409 VERSION_CONFLICT 차단',
-    narration:
-      '다음은 규칙 R6 낙관적 잠금 시연입니다. 연구 노트를 편집하는 도중 다른 기기에서 먼저 저장해 버전이 올라간 상황을 재현했습니다. 구버전으로 저장을 누르면 조용히 덮어쓰지 않고 409 버전 충돌 경고와 최신 버전 불러오기 버튼을 안내합니다.',
-  },
-  {
-    id: '07-r8-r9',
-    caption: '6. 대표 예외 R8 (컬렉션 순환 409) · R9 (소프트 삭제 검색 제외 및 영구 삭제)',
-    narration:
-      '계층 컬렉션에서 상위 컬렉션을 하위 컬렉션 아래로 이동하려 하면, 재귀 시티이 검사가 순환을 감지해 409 오류로 차단합니다. 마지막으로 시연 논문을 삭제하면 검색에서 즉시 제외되어 휴지통으로 이동하며, 영구 삭제 시 민아이오 파일 삭제와 쿼터 회수가 수행됩니다.',
-  },
-  {
-    id: '08-code',
-    caption: '7. 업무 규칙을 검사하는 핵심 서버 코드 및 PostgreSQL 제약 · Outbox 복구 설명',
-    narration:
-      '핵심 구현입니다. 포스트그레스 스키마는 부분 유일 인덱스로 중복을 막고, 체크 제약으로 검증 없는 레디 승격과 쿼터 초과를 최종 차단합니다. 서비스 계층은 포 업데이트 행 잠금, 버전 낙관적 잠금, 그리고 디비 커밋 직후 레디스 장애를 복구하는 트랜잭셔널 아웃박스 릴레이로 일관성을 지킵니다.',
-  },
-  {
-    id: '09-outro',
-    caption: '8. OpenAPI 3.0 Swagger UI 및 최종 검증 요약 (23/23 테스트 · JCloud 배포 완료)',
-    narration:
-      '스웨거 유아이에서 모든 에이피아이와 오류 규격을 확인할 수 있습니다. 실제 포스트그레스, 레디스, 민아이오 환경에서 자동 테스트 23건과 브라우저 이투이 10건을 모두 통과했습니다. 이상으로 리서치허브 시연을 마치겠습니다. 감사합니다.',
-  },
-];
+// `tts` overrides the spoken form when the voice would misread the subtitle text
+const LINES = {
+  intro: [
+    { text: '안녕하세요. 개인 연구자를 위한 논문 관리 서비스, ResearchHub입니다.', tts: '안녕하세요. 개인 연구자를 위한 논문 관리 서비스, 리서치허브입니다.' },
+    { text: '논문을 모으고, AI로 이해하고, 노트와 인용까지 한곳에서 관리합니다.', tts: '논문을 모으고, 에이아이로 이해하고, 노트와 인용까지 한곳에서 관리합니다.' },
+  ],
+  upload: [{ text: 'PDF를 올리면 백그라운드 워커가 파일을 검증하고 본문을 추출합니다.', tts: '피디에프를 올리면 백그라운드 워커가 파일을 검증하고 본문을 추출합니다.' }],
+  search: [{ text: '처리가 끝나면 상태가 준비 완료로 바뀌고, 본문에 있는 단어로도 검색할 수 있습니다.' }],
+  ai: [
+    { text: 'PDF를 열면 왼쪽에는 원문, 오른쪽에는 AI 요약이 목차별로 나타납니다.', tts: '피디에프를 열면 왼쪽에는 원문, 오른쪽에는 에이아이 요약이 목차별로 나타납니다.' },
+    { text: '완료된 섹션 수와 시간도 실시간으로 보여 줍니다.' },
+  ],
+  outlook: [
+    { text: '저자가 밝힌 한계점과 향후 연구는 따로 정리합니다.' },
+    { text: 'AI가 지어낸 내용을 막기 위해, 서버가 인용문이 실제 논문에 있는지 확인한 항목만 표시합니다.', tts: '에이아이가 지어낸 내용을 막기 위해, 서버가 인용문이 실제 논문에 있는지 확인한 항목만 표시합니다.' },
+  ],
+  duplicate: [{ text: '이제 예외 상황입니다. 같은 PDF를 다시 올리면 서버가 중복을 확인하고 저장을 거절합니다.', tts: '이제 예외 상황입니다. 같은 피디에프를 다시 올리면 서버가 중복을 확인하고 저장을 거절합니다.' }],
+  conflict1: [{ text: '두 개의 창에서 같은 노트를 수정해 보겠습니다. 첫 번째 창은 정상적으로 저장됩니다.' }],
+  conflict2: [{ text: '두 번째 창은 이전 버전이기 때문에 저장되지 않고 충돌 안내가 나타납니다.' }],
+  codeNote: [
+    { text: '이 규칙을 검사하는 서버 코드입니다. 노트 번호, 소유자, 버전이 모두 일치할 때만 수정하고 버전을 1 올립니다.', tts: '이 규칙을 검사하는 서버 코드입니다. 노트 번호, 소유자, 버전이 모두 일치할 때만 수정하고 버전을 일 올립니다.' },
+    { text: '수정된 행이 없으면 409 충돌 오류를 보냅니다.', tts: '수정된 행이 없으면 사백구 충돌 오류를 보냅니다.' },
+  ],
+  codeDb: [
+    { text: '중복 논문은 데이터베이스의 유니크 인덱스가 마지막으로 막습니다. 그래서 동시에 요청해도 한 건만 저장됩니다.' },
+  ],
+  persist: [{ text: '새로고침하면 먼저 저장한 내용이 DB에 그대로 남아 있습니다.', tts: '새로고침하면 먼저 저장한 내용이 디비에 그대로 남아 있습니다.' }],
+  outro: [
+    { text: '핵심 규칙은 자동 테스트 34건으로 검증했고, 서비스는 Docker로 JCloud에 배포했습니다.', tts: '핵심 규칙은 자동 테스트 서른네 건으로 검증했고, 서비스는 도커로 제이클라우드에 배포했습니다.' },
+    { text: '시청해 주셔서 감사합니다.' },
+  ],
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function generateWav(text, outPath) {
-  const safeText = text.replace(/'/g, "''");
-  const psScript = `
-    Add-Type -AssemblyName System.Speech
-    $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-    $s.SelectVoice('Microsoft Heami Desktop')
-    $s.Rate = 2
-    $s.SetOutputToWaveFile('${outPath.replace(/'/g, "''")}')
-    $s.Speak('${safeText}')
-    $s.Dispose()
-  `;
-  const res = spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], {
-    encoding: 'utf8',
+  const esc = (s) => s.replace(/'/g, "''");
+  const ps = `Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.SelectVoice('Microsoft Heami Desktop'); $s.Rate = ${TTS_RATE}
+$s.SetOutputToWaveFile('${esc(outPath)}'); $s.Speak('${esc(text)}'); $s.Dispose()`;
+  // EncodedCommand keeps Korean text intact regardless of the console code page
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' });
+  if (res.status !== 0) throw new Error(`TTS failed: ${res.stderr}`);
+}
+
+async function wavSeconds(file) {
+  const buf = await fs.readFile(file);
+  const at = buf.indexOf(Buffer.from('data'));
+  return buf.readUInt32LE(at + 4) / buf.readUInt32LE(28);
+}
+
+async function api(token, method, url, body) {
+  const res = await fetch(`${BASE}/api${url}`, {
+    method,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
   });
-  if (res.status !== 0) {
-    throw new Error(`TTS failed: ${res.stderr}`);
+  if (!res.ok) throw new Error(`${method} ${url} -> ${res.status}`);
+  return res.json();
+}
+
+async function codeHtml(blocks) {
+  const html = [];
+  for (const { file, ranges, highlight } of blocks) {
+    const lines = (await fs.readFile(path.join(rootDir, file), 'utf8')).split(/\r?\n/);
+    const rows = ranges.map(([a, b]) =>
+      lines.slice(a - 1, b).map((code, i) => {
+        const n = a + i;
+        const safe = code.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        return `<div class="${highlight.includes(n) ? 'hi' : ''}"><i>${n}</i>${safe || ' '}</div>`;
+      }).join('')
+    );
+    html.push(`<h2>${file}</h2><pre>${rows.join('<div class="gap">⋯</div>')}</pre>`);
   }
-}
-
-async function getWavDurationSec(wavPath) {
-  const buf = await fs.readFile(wavPath);
-  // Standard PCM WAV header: byteRate at offset 28 (4 bytes LE), data size after 'data' chunk
-  const byteRate = buf.readUInt32LE(28);
-  const dataIdx = buf.indexOf(Buffer.from('data'));
-  const dataSize = dataIdx !== -1 ? buf.readUInt32LE(dataIdx + 4) : buf.length - 44;
-  return dataSize / Math.max(1, byteRate);
-}
-
-async function injectOverlay(page, { badgeUrl = JCLOUD_URL, caption = '' }) {
-  await page.evaluate(
-    ({ urlText, capText }) => {
-      let top = document.getElementById('__demo_url_badge');
-      if (!top) {
-        top = document.createElement('div');
-        top.id = '__demo_url_badge';
-        Object.assign(top.style, {
-          position: 'fixed',
-          top: '8px',
-          right: '14px',
-          zIndex: '999999',
-          background: 'rgba(15, 23, 42, 0.88)',
-          color: '#38bdf8',
-          padding: '4px 10px',
-          borderRadius: '999px',
-          fontSize: '12px',
-          fontWeight: '700',
-          fontFamily: 'Consolas, monospace',
-          border: '1px solid rgba(56, 189, 248, 0.45)',
-          pointerEvents: 'none',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
-        });
-        document.body.appendChild(top);
-      }
-      top.textContent = `LIVE JCloud · ${urlText}`;
-
-      let bar = document.getElementById('__demo_caption_bar');
-      if (!bar) {
-        bar = document.createElement('div');
-        bar.id = '__demo_caption_bar';
-        Object.assign(bar.style, {
-          position: 'fixed',
-          left: '50%',
-          bottom: '14px',
-          transform: 'translateX(-50%)',
-          zIndex: '999999',
-          background: 'rgba(15, 23, 42, 0.90)',
-          color: '#f8fafc',
-          padding: '8px 18px',
-          borderRadius: '10px',
-          fontSize: '15px',
-          fontWeight: '600',
-          fontFamily: "'Malgun Gothic', 'Segoe UI', sans-serif",
-          border: '1px solid rgba(148, 163, 184, 0.35)',
-          maxWidth: '92%',
-          textAlign: 'center',
-          pointerEvents: 'none',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
-        });
-        document.body.appendChild(bar);
-      }
-      bar.textContent = capText;
-    },
-    { urlText: badgeUrl, capText: caption }
-  );
-}
-
-async function renderHtmlSlide(page, htmlContent) {
-  await page.setContent(htmlContent, { waitUntil: 'load' });
-}
-
-function makeIntroSlideHtml() {
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>
-    body { margin:0; height:100vh; background:linear-gradient(135deg,#0f172a 0%,#1e293b 55%,#1d4ed8 100%); color:#f8fafc;
-           font-family:'Malgun Gothic','Segoe UI',sans-serif; display:flex; align-items:center; justify-content:center; }
-    .box { width:1040px; padding:44px 52px; background:rgba(15,23,42,0.72); border:1px solid rgba(148,163,184,0.3); border-radius:18px; box-shadow:0 24px 60px rgba(0,0,0,0.45); }
-    .tag { display:inline-block; background:#2563eb; color:#fff; padding:5px 14px; border-radius:999px; font-size:13px; font-weight:700; margin-bottom:14px; }
-    h1 { margin:0 0 8px; font-size:42px; letter-spacing:-0.02em; }
-    .sub { font-size:19px; color:#cbd5e1; margin:0 0 26px; }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-    .card { background:rgba(30,41,59,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:12px; padding:16px 20px; }
-    .label { font-size:12px; color:#38bdf8; font-weight:700; text-transform:uppercase; margin-bottom:6px; }
-    .val { font-size:15px; line-height:1.55; color:#f1f5f9; }
-    code { color:#93c5fd; font-family:Consolas,monospace; }
-  </style></head><body><div class="box">
-    <div class="tag">2026학년도 2학기 웹서비스설계 Term Project</div>
-    <h1>ResearchHub</h1>
-    <p class="sub">개인 연구 논문 관리 웹서비스 — 업무 규칙 R1~R10 · 동시성 제어 · 비동기 PDF 파이프라인</p>
-    <div class="grid">
-      <div class="card"><div class="label">제출자 · 배포 주소</div><div class="val">학번 202410034 · 승연 (개인)<br>JCloud: <code>${JCLOUD_URL}</code><br>GitHub: <code>nguyenthingocduyen0405/research_lib</code></div></div>
-      <div class="card"><div class="label">아키텍처 (Modular Monolith + Worker)</div><div class="val">Vue 3 + TS + PDF.js · nginx · Express 5<br>PostgreSQL 16 (FTS GIN) · MinIO · Redis 7 + BullMQ<br>Docker Compose 7개 컨테이너 JCloud 상시 가동</div></div>
-    </div>
-  </div></body></html>`;
-}
-
-function makeCodeSlideHtml() {
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>
-    body { margin:0; height:100vh; background:#0b1120; color:#e2e8f0; font-family:'Malgun Gothic','Segoe UI',sans-serif; padding:26px 34px 70px; box-sizing:border-box; }
-    h2 { margin:0 0 14px; font-size:22px; color:#f8fafc; display:flex; align-items:center; gap:10px; }
-    .pill { background:#2563eb; color:#fff; font-size:12px; padding:3px 10px; border-radius:999px; }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; height:calc(100vh - 140px); }
-    .panel { background:#111827; border:1px solid #334155; border-radius:10px; padding:12px 15px; overflow:hidden; display:flex; flex-direction:column; }
-    .ptitle { font-size:13px; font-weight:700; color:#38bdf8; margin-bottom:8px; font-family:Consolas,monospace; }
-    pre { margin:0; font-family:Consolas,monospace; font-size:11.6px; line-height:1.45; color:#cbd5e1; white-space:pre-wrap; }
-    .hi { color:#4ade80; font-weight:700; }
-    .warn { color:#fbbf24; font-weight:700; }
-  </style></head><body>
-    <h2><span class="pill">코드 · DB 반영 구조</span> 업무 규칙 R1~R10 서버 검증 및 PostgreSQL 최종 제약</h2>
-    <div class="grid">
-      <div class="panel">
-        <div class="ptitle">backend/src/db/schema.sql (R1 · R3 · R5 DB 제약)</div>
-        <pre><span class="hi">-- R1: 활성 논문 중복 금지 (DOI, arXiv, PDF SHA-256)</span>
-CREATE UNIQUE INDEX uq_papers_owner_sha256
-  ON papers (owner_id, file_sha256)
-  WHERE deleted_at IS NULL AND file_sha256 IS NOT NULL;
-
-<span class="hi">-- R3: 스토리지 쿼터 초과 차단</span>
-used_bytes BIGINT CHECK (used_bytes >= 0 AND used_bytes <= quota_bytes)
-
-<span class="hi">-- R5: MinIO 검증 완료 없이 READY 상태 승격 원천 차단</span>
-CONSTRAINT chk_papers_ready_requires_verified_pdf
-  CHECK (processing_status &lt;&gt; 'READY'
-    OR (current_version_id IS NOT NULL AND pdf_verified = TRUE))</pre>
-      </div>
-      <div class="panel">
-        <div class="ptitle">paperService.js · workerService.js (R3 · Outbox 복구 C8)</div>
-        <pre><span class="warn">// 1단계 DB 트랜잭션: 쿼터 행 잠금으로 동시 초과 방지</span>
-SELECT quota_bytes, used_bytes FROM storage_quotas
-WHERE user_id = $1 <span class="hi">FOR UPDATE</span>;
--- MinIO PutObject 실패 시 즉시 보상(객체 삭제 + 쿼터 반환)
-
-<span class="warn">// Transactional Outbox Relay (30초 주기 + Reconciler)</span>
-SELECT paper_id, paper_version_id, idempotency_key
-FROM processing_jobs pj JOIN papers p ON p.id = pj.paper_id
-WHERE pj.status = 'QUEUED' AND p.processing_status = 'PENDING';
--- DB 커밋 직후 Redis 누락 작업 자동 재등록 (C8 검증 PASS)</pre>
-      </div>
-      <div class="panel">
-        <div class="ptitle">noteService.js (R6 낙관적 잠금)</div>
-        <pre><span class="warn">// 버전 일치 조건부 UPDATE로 동시 덮어쓰기 차단</span>
-UPDATE research_notes
-SET content_markdown = $2, <span class="hi">version = version + 1</span>
-WHERE id = $11 AND owner_id = $12 AND <span class="hi">version = $13</span>;
-
-if (updateRes.rowCount === 0) {
-  throw Errors.versionConflict(latest.version, latest);
-  <span class="warn">// HTTP 409 VERSION_CONFLICT + 최신 버전 반환</span>
-}</pre>
-      </div>
-      <div class="panel">
-        <div class="ptitle">collectionService.js (R8 순환 · 교착 방지)</div>
-        <pre><span class="warn">// 고정 순서 행 잠금으로 A→B / B→A 교착(Deadlock) 방지</span>
-SELECT id, parent_id FROM collections
-WHERE owner_id = $1 <span class="hi">ORDER BY id ASC FOR UPDATE</span>;
-
-<span class="warn">// PostgreSQL 재귀 CTE 조상 검사</span>
-WITH RECURSIVE ancestors AS (
-  SELECT id, parent_id FROM collections WHERE id = $newParent
-  UNION ALL
-  SELECT c.id, c.parent_id FROM collections c
-  JOIN ancestors a ON c.id = a.parent_id
-) SELECT 1 FROM ancestors WHERE id = $targetId;
-<span class="hi">// 조상 포함 시 409 COLLECTION_CYCLE 거절 (C7 검증 PASS)</span></pre>
-      </div>
-    </div>
-  </body></html>`;
-}
-
-function makeOutroSlideHtml() {
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>
-    body { margin:0; height:100vh; background:linear-gradient(135deg,#0f172a 0%,#1e293b 65%,#0f766e 100%); color:#f8fafc;
-           font-family:'Malgun Gothic','Segoe UI',sans-serif; display:flex; align-items:center; justify-content:center; }
-    .box { width:1000px; padding:42px 48px; background:rgba(15,23,42,0.82); border:1px solid rgba(148,163,184,0.3); border-radius:18px; }
-    h1 { margin:0 0 18px; font-size:34px; }
-    .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:24px; }
-    .st { background:rgba(30,41,59,0.9); border:1px solid #334155; border-radius:12px; padding:16px; text-align:center; }
-    .num { font-size:28px; font-weight:800; color:#4ade80; }
-    .lbl { font-size:13px; color:#cbd5e1; margin-top:4px; }
-    .meta { font-size:15px; line-height:1.7; color:#e2e8f0; }
-    code { color:#38bdf8; font-family:Consolas,monospace; }
-  </style></head><body><div class="box">
-    <h1>ResearchHub 검증 완료 및 배포 요약</h1>
-    <div class="stats">
-      <div class="st"><div class="num">23 / 23</div><div class="lbl">자동 테스트 PASS<br>(R1~R10 + Outbox C8)</div></div>
-      <div class="st"><div class="num">205.5/s</div><div class="lbl">부하 테스트 처리량<br>(200 req · 0% 오류)</div></div>
-      <div class="st"><div class="num">10 / 10</div><div class="lbl">Chrome Playwright<br>E2E 화면 검증 PASS</div></div>
-      <div class="st"><div class="num">7 / 7</div><div class="lbl">JCloud 컨테이너<br>외부 검증 PASS</div></div>
-    </div>
-    <div class="meta">
-      • <strong>JCloud Live URL</strong>: <code>${JCLOUD_URL}</code> (Swagger: <code>/api-docs</code>)<br>
-      • <strong>GitHub</strong>: <code>https://github.com/nguyenthingocduyen0405/research_lib</code><br>
-      • <strong>학번 / 이름</strong>: 202410034 승연 — 감사합니다.
-    </div>
-  </div></body></html>`;
-}
-
-async function waitRemaining(sceneStartMs, targetDurSec) {
-  const elapsed = (Date.now() - sceneStartMs) / 1000;
-  const remainMs = Math.max(300, Math.round((targetDurSec - elapsed + 0.45) * 1000));
-  await new Promise((r) => setTimeout(r, remainMs));
+  return `<!doctype html><meta charset="utf-8"><style>
+    body{margin:0;height:100vh;box-sizing:border-box;padding:26px 48px;background:#0f172a;color:#cbd5e1;font-family:Consolas,'Malgun Gothic',monospace}
+    h2{font-size:21px;color:#7dd3fc;margin:0 0 12px} pre{margin:0 0 24px;font:20px/1.55 Consolas,monospace;white-space:pre}
+    i{display:inline-block;width:56px;color:#64748b;font-style:normal} .hi{background:#1e3a5f;color:#fff;border-left:4px solid #38bdf8;margin-left:-4px} .gap{color:#64748b;padding-left:8px}
+  </style>${html.join('')}`;
 }
 
 async function main() {
   await fs.rm(workDir, { recursive: true, force: true });
-  await fs.mkdir(workDir, { recursive: true });
+  await fs.mkdir(path.join(workDir, 'f'), { recursive: true });
 
-  console.log('[1/4] Generating Korean TTS narration clips (Microsoft Heami Desktop)...');
-  const clips = [];
-  for (const sc of SCENES) {
-    const wavPath = path.join(workDir, `${sc.id}.wav`);
-    generateWav(sc.narration, wavPath);
-    const dur = await getWavDurationSec(wavPath);
-    clips.push({ ...sc, wavPath, dur });
-    console.log(`  - ${sc.id}: ${dur.toFixed(2)}s`);
+  const clips = {};
+  for (const [id, lines] of Object.entries(LINES)) {
+    clips[id] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const wav = path.join(workDir, `${id}-${i}.wav`);
+      generateWav(lines[i].tts || lines[i].text, wav);
+      clips[id].push({ text: lines[i].text, wav, dur: await wavSeconds(wav) });
+    }
   }
+  const speech = Object.values(clips).flat().reduce((s, c) => s + c.dur, 0);
+  console.log(`[1/4] narration ${speech.toFixed(1)}s`);
 
-  // Prepare temporary PDF for upload demonstration
-  const demoPdfPath = path.join(workDir, 'DemoVideoPaper.pdf');
-  const demoPdfBuf = buildSamplePdfBuffer({
-    title: 'JCloud Live Demo Paper',
-    author: 'Seungyeon Researcher',
-    keywords: 'LLM Serving, Demo',
-    pages: [
-      'This demonstration paper contains UniqueDemoVideoToken2026 indexed by BullMQ and PostgreSQL FTS.',
-      'Second page verifies multi-page PDF.js rendering and automatic reading progress tracking.',
-    ],
-  });
-  await fs.writeFile(demoPdfPath, demoPdfBuf);
+  const { token } = await api(null, 'POST', '/auth/login', { email: DEMO_EMAIL, password: DEMO_PASSWORD });
+  const before = new Set((await api(token, 'GET', '/papers?limit=100')).items.map((p) => p.id));
+  const notePaper = (await api(token, 'GET', '/papers?limit=100')).items.find((p) => /PagedAttention/.test(p.title));
+  const noteTitle = '시연용 노트';
+  const { note } = await api(token, 'POST', `/papers/${notePaper.id}/notes`, { title: noteTitle, contentMarkdown: '처음 작성한 내용' });
 
-  console.log('[2/4] Recording 1280x720 Chrome demo against live JCloud:', JCLOUD_URL);
-  const browser = await chromium.launch({
-    headless: true,
-    channel: process.env.PW_CHANNEL || 'chrome',
-  });
-
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
-    recordVideo: {
-      dir: workDir,
-      size: { width: 1280, height: 720 },
-    },
-  });
-
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1.25 });
+  await context.addInitScript((jwt) => {
+    localStorage.setItem('researchhub_jwt', jwt);
+    localStorage.setItem('researchhub_lang', 'ko');
+    // Headless Chrome draws no pointer, so show one
+    addEventListener('DOMContentLoaded', () => {
+      if (location.pathname === '/__demo_split') return; // each window draws its own pointer
+      const c = document.createElement('div');
+      c.style.cssText = 'position:fixed;z-index:2147483647;width:22px;height:22px;pointer-events:none;display:none;left:0;top:0';
+      c.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 2l16 11-7 1.2L9.5 21z" fill="#111" stroke="#fff" stroke-width="1.6"/></svg>';
+      document.documentElement.append(c);
+      addEventListener('mousemove', (e) => { c.style.display = 'block'; c.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; }, true);
+      document.documentElement.addEventListener('mouseleave', () => { c.style.display = 'none'; });
+      addEventListener('mousedown', (e) => {
+        const r = document.createElement('div');
+        r.style.cssText = `position:fixed;z-index:2147483646;left:${e.clientX - 18}px;top:${e.clientY - 18}px;width:36px;height:36px;border-radius:50%;background:rgba(37,99,235,.35);pointer-events:none;transition:all .45s`;
+        document.documentElement.append(r);
+        requestAnimationFrame(() => { r.style.opacity = '0'; r.style.transform = 'scale(1.5)'; });
+        setTimeout(() => r.remove(), 500);
+      }, true);
+    });
+  }, token);
   const page = await context.newPage();
-  const timeline = []; // { wavPath, startSec }
-  const recordStartMs = Date.now();
+  // Two real app windows side by side (same origin, same account)
+  await page.route('**/__demo_split', (r) => r.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<body style="margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;height:100vh;background:#0f172a;font:700 16px 'Malgun Gothic'">
+      ${[1, 2].map((n) => `<div style="display:flex;flex-direction:column;min-width:0"><div style="color:#fff;background:${n === 1 ? '#2563eb' : '#b45309'};padding:6px 14px">창 ${n}</div><iframe name="w${n}" style="flex:1;border:0" src="/"></iframe></div>`).join('')}</body>`,
+  }));
 
-  const markScene = (idx) => {
-    const startSec = (Date.now() - recordStartMs) / 1000;
-    timeline.push({ wavPath: clips[idx].wavPath, startSec, id: clips[idx].id });
-    return Date.now();
+  const q = (id) => `[data-testid="${id}"]`;
+  const move = async (loc) => {
+    await loc.scrollIntoViewIfNeeded();
+    const box = await loc.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 18 });
+    await sleep(180);
   };
+  const click = async (loc) => { await move(loc); await page.mouse.down(); await sleep(60); await page.mouse.up(); };
 
-  let createdNoteId = null;
-  let aliceToken = null;
+  await page.goto(BASE);
+  await page.locator(q('workspace')).waitFor();
+  await page.locator(q('paper-inspector')).waitFor();
+  await sleep(800);
 
+  // Screencast frames arrive only on change; timestamps drive the final timing
+  const cdp = await context.newCDPSession(page);
+  const frames = [];
+  const writes = [];
+  cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
+    const file = path.join(workDir, 'f', `${String(frames.length).padStart(5, '0')}.jpg`);
+    frames.push({ file, t: metadata.timestamp });
+    writes.push(fs.writeFile(file, Buffer.from(data, 'base64')));
+    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+  });
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: 1920, maxHeight: 920 });
+  await sleep(500);
+  const t0 = Date.now() / 1000;
+  const now = () => Date.now() / 1000 - t0;
+  const cues = [];
+  let freeAt = 0;
+  // Queue narration; resolves when it has finished
+  const say = (id) => {
+    let at = Math.max(now() + 0.1, freeAt);
+    for (const c of clips[id]) { cues.push({ ...c, at }); at += c.dur + 0.25; }
+    freeAt = at;
+    return sleep(Math.max(0, (at - now()) * 1000));
+  };
+  const mark = (label) => console.log(`  ${now().toFixed(1)}s ${label}`);
+
+  let ok = false;
   try {
-    // SCENE 1: Intro Slide
-    let t0 = markScene(0);
-    await renderHtmlSlide(page, makeIntroSlideHtml());
-    await injectOverlay(page, { caption: clips[0].caption });
-    await waitRemaining(t0, clips[0].dur);
+    let talk = say('intro');
+    await page.mouse.move(700, 250, { steps: 30 });
+    await talk;
 
-    // SCENE 2: Login on JCloud + Workspace + Dashboard
-    t0 = markScene(1);
-    await page.goto(JCLOUD_URL, { waitUntil: 'networkidle' });
-    await injectOverlay(page, { caption: clips[1].caption });
-    await page.waitForTimeout(800);
-    await page.fill('[data-testid="auth-email"]', 'alice@researchhub.dev');
-    await page.fill('[data-testid="auth-password"]', 'research1234!');
-    await page.click('[data-testid="auth-submit"]');
-    await page.waitForSelector('[data-testid="workspace"]', { timeout: 15000 });
-    await page.waitForSelector('[data-testid="paper-inspector"]', { timeout: 15000 });
-    await injectOverlay(page, { caption: clips[1].caption });
-    aliceToken = await page.evaluate(() => localStorage.getItem('researchhub_jwt'));
-    await page.waitForTimeout(2600);
-    await page.click('[data-testid="nav-dashboard"]');
-    await page.waitForSelector('[data-testid="dashboard-view"]', { timeout: 10000 });
-    await injectOverlay(page, { caption: clips[1].caption });
-    await waitRemaining(t0, clips[1].dur);
+    mark('upload');
+    talk = say('upload');
+    await click(page.locator(q('open-upload-btn')));
+    await page.locator(q('add-paper-modal')).waitFor();
+    await sleep(500);
+    await page.locator(q('pdf-file-input')).setInputFiles(DEMO_PDF);
+    await sleep(900);
+    await click(page.locator(q('submit-upload-btn')));
+    await page.locator(q('add-paper-modal')).waitFor({ state: 'detached' });
+    const card = page.locator(`${q('paper-list')} .paper-card`, { hasText: 'Deep Residual Learning' }).first();
+    await card.waitFor({ timeout: 45000 });
+    await talk;
+    await card.getByText('준비 완료').waitFor({ timeout: 45000 });
+    await move(card);
+    await sleep(600);
 
-    // SCENE 3: PDF.js Viewer + Page Tracking
-    t0 = markScene(2);
-    await page.click('[data-testid="nav-all-papers"]');
-    await page.waitForSelector('[data-testid="open-pdf-btn"]', { timeout: 10000 });
-    await injectOverlay(page, { caption: clips[2].caption });
-    await page.waitForTimeout(700);
-    await page.click('[data-testid="open-pdf-btn"]');
-    await page.waitForSelector('[data-testid="pdf-viewer-modal"]', { timeout: 15000 });
-    await page.waitForFunction(() => {
-      const el = document.querySelector('[data-testid="pdf-page-indicator"]');
-      return el && /\/\s*[1-9]/.test(el.textContent || '');
-    }, { timeout: 15000 });
-    await injectOverlay(page, { caption: clips[2].caption });
-    await page.waitForTimeout(2200);
-    // Navigate to next page
-    const nextBtn = page.locator('[data-testid="pdf-viewer-modal"] button:has-text("▶")');
-    if (await nextBtn.isEnabled()) {
-      await nextBtn.click();
-      await page.waitForTimeout(1800);
-    }
-    await waitRemaining(t0, clips[2].dur);
-    await page.locator('[data-testid="pdf-viewer-modal"] button:has-text("✕")').click();
+    mark('search');
+    talk = say('search');
+    await click(page.locator(q('global-search')));
+    await page.locator(q('global-search')).pressSequentially('bottleneck', { delay: 110 });
+    await sleep(2200);
+    await click(card);
+    await talk;
+    await sleep(500);
 
-    // SCENE 4: Normal Flow — Upload PDF -> Worker READY -> FTS Search -> Reload Persistence
-    t0 = markScene(3);
-    await injectOverlay(page, { caption: clips[3].caption });
-    await page.click('[data-testid="open-upload-btn"]');
-    await page.waitForSelector('[data-testid="add-paper-modal"]');
-    await page.setInputFiles('[data-testid="pdf-file-input"]', demoPdfPath);
-    await page.waitForTimeout(900);
-    await page.click('[data-testid="submit-upload-btn"]');
-    await page.waitForSelector('[data-testid="add-paper-modal"]', { state: 'detached', timeout: 15000 });
-    await page.waitForTimeout(2200);
-    // Search body token via PostgreSQL FTS
-    await page.fill('[data-testid="global-search"]', 'UniqueDemoVideoToken2026');
-    await page.waitForFunction(
-      () => {
-        const el = document.querySelector('[data-testid="paper-list"]');
-        return el && el.textContent && el.textContent.includes('JCloud Live Demo Paper');
-      },
-      { timeout: 15000 }
-    );
-    await page.waitForTimeout(1600);
-    // Reload browser to prove DB persistence
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector('[data-testid="paper-list"]', { timeout: 15000 });
-    await injectOverlay(page, { caption: clips[3].caption + ' (새로고침 후 DB 유지 확인)' });
-    await page.fill('[data-testid="global-search"]', 'UniqueDemoVideoToken2026');
-    await page.waitForTimeout(1200);
-    await waitRemaining(t0, clips[3].dur);
+    mark('ai');
+    talk = say('ai');
+    await click(page.locator(q('open-pdf-btn')));
+    const aiStart = now();
+    await page.locator(q('summary-done-badge')).waitFor({ timeout: 120000 });
+    const aiSeconds = now() - aiStart;
+    mark(`ai finished in ${aiSeconds.toFixed(1)}s`);
+    if (aiSeconds > MAX_AI_SECONDS) throw new Error(`AI_SLOW: ${aiSeconds.toFixed(1)}s, record again later`);
+    await talk;
+    const scroll = page.locator('.pdf-summary-scroll');
+    await move(scroll);
+    for (let i = 0; i < 24; i += 1) { await page.mouse.wheel(0, 45); await sleep(190); }
+    mark('outlook');
+    talk = say('outlook');
+    await page.locator(q('summary-outlook')).evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'end' }));
+    await sleep(1200);
+    const quote = page.locator('.summary-quote').first();
+    if (await quote.count()) await move(quote);
+    await talk;
+    await sleep(700);
 
-    // SCENE 5: Exception R1 — Duplicate PDF Upload
-    t0 = markScene(4);
-    await injectOverlay(page, { caption: clips[4].caption });
-    await page.click('[data-testid="open-upload-btn"]');
-    await page.waitForSelector('[data-testid="add-paper-modal"]');
-    await page.setInputFiles('[data-testid="pdf-file-input"]', demoPdfPath);
-    await page.waitForTimeout(700);
-    await page.click('[data-testid="submit-upload-btn"]');
-    await page.waitForSelector('[data-testid="add-paper-error"]', { timeout: 10000 });
-    await waitRemaining(t0, clips[4].dur);
-    await page.locator('[data-testid="add-paper-modal"] button:has-text("✕")').click();
+    mark('duplicate');
+    await click(page.locator(`${q('pdf-viewer-modal')} button:has-text("✕")`));
+    talk = say('duplicate');
+    await page.locator(q('global-search')).fill('');
+    await click(page.locator(q('open-upload-btn')));
+    await page.locator(q('add-paper-modal')).waitFor();
+    await page.locator(q('pdf-file-input')).setInputFiles(DEMO_PDF);
+    await sleep(700);
+    await click(page.locator(q('submit-upload-btn')));
+    const err = page.locator(q('add-paper-error'));
+    await err.waitFor({ timeout: 20000 });
+    await move(err);
+    await talk;
+    await sleep(900);
 
-    // SCENE 6: Exception R6 — Research Note Optimistic Locking
-    t0 = markScene(5);
-    await injectOverlay(page, { caption: clips[5].caption });
-    await page.locator('[data-testid="paper-list"] .paper-card').first().click();
-    await page.waitForTimeout(500);
-    await page.click('[data-testid="tab-notes"]');
-    await page.click('[data-testid="create-note-btn"]');
-    await page.waitForSelector('[data-testid="note-markdown-input"]');
+    mark('conflict');
+    const win = (n) => page.frameLocator(`iframe[name="w${n}"]`);
+    const openNote = async (w) => {
+      await w.locator(q('workspace')).waitFor();
+      await w.locator('.paper-card', { hasText: 'PagedAttention' }).first().click();
+      await w.locator(q('tab-notes')).click();
+      await w.getByText(noteTitle).first().click().catch(() => {});
+      await w.locator(q('note-markdown-input')).scrollIntoViewIfNeeded();
+      await w.locator(q('note-markdown-input')).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    };
+    talk = say('conflict1');
+    await page.goto(`${BASE}/__demo_split`);
+    await Promise.all([openNote(win(1)), openNote(win(2))]);
+    const edit = async (n, text) => {
+      const box = win(n).locator(q('note-markdown-input'));
+      await click(box);
+      await box.fill('');
+      await box.pressSequentially(text, { delay: 60 });
+      await click(win(n).locator(q('save-note-btn')));
+    };
+    await edit(1, '창 1에서 먼저 저장한 내용');
+    await talk;
+    await sleep(500);
+    talk = say('conflict2');
+    await edit(2, '창 2에서 나중에 저장');
+    const alert = win(2).locator(q('note-conflict-alert'));
+    await alert.waitFor({ timeout: 10000 });
+    await alert.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    await sleep(500);
+    await move(alert);
+    await talk;
+    await sleep(800);
 
-    // Simulate second-device concurrent update directly on JCloud API
-    const searchRes = await fetch(`${JCLOUD_URL}/api/papers?search=UniqueDemoVideoToken2026`, {
-      headers: { Authorization: `Bearer ${aliceToken}` },
-    }).then((r) => r.json());
-    const demoPaperId = searchRes.items[0].id;
-    const notesRes = await fetch(`${JCLOUD_URL}/api/papers/${demoPaperId}/notes`, {
-      headers: { Authorization: `Bearer ${aliceToken}` },
-    }).then((r) => r.json());
-    createdNoteId = notesRes.items[0].id;
+    mark('code');
+    const note$ = 'backend/src/services/noteService.js';
+    await page.evaluate((h) => { document.open(); document.write(h); document.close(); },
+      await codeHtml([{ file: note$, ranges: [[122, 127], [146, 150]], highlight: [123, 125, 146, 149] }]));
+    await say('codeNote');
+    await page.evaluate((h) => { document.open(); document.write(h); document.close(); },
+      await codeHtml([{ file: 'backend/src/db/schema.sql', ranges: [[81, 91]], highlight: [89, 90, 91] }]));
+    await say('codeDb');
 
-    await fetch(`${JCLOUD_URL}/api/notes/${createdNoteId}`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${aliceToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contentMarkdown: '다른 기기에서 먼저 저장한 수정본', version: notesRes.items[0].version }),
-    });
+    mark('persist');
+    talk = say('persist');
+    await page.goto(`${BASE}/__demo_split`);
+    await Promise.all([openNote(win(1)), openNote(win(2))]);
+    await move(win(2).locator(q('note-markdown-input')));
+    const saved = await win(2).locator(q('note-markdown-input')).inputValue();
+    if (saved !== '창 1에서 먼저 저장한 내용') throw new Error(`Unexpected saved note: ${saved}`);
+    await talk;
+    await sleep(500);
 
-    await page.fill('[data-testid="note-markdown-input"]', '구버전(v1) 상태에서 동시 수정 시도');
-    await page.waitForTimeout(900);
-    await page.click('[data-testid="save-note-btn"]');
-    await page.waitForSelector('[data-testid="note-conflict-alert"]', { timeout: 10000 });
-    await waitRemaining(t0, clips[5].dur);
-
-    // SCENE 7: Exception R8 (Collection Cycle) + R9 (Soft Delete -> Trash -> Permanent Delete Cleanup)
-    t0 = markScene(6);
-    await injectOverlay(page, { caption: clips[6].caption });
-    const editBtn = page.locator('.sidebar .nav-item:has-text("Systems Research") [data-testid="edit-collection-btn"]');
-    await editBtn.click();
-    await page.waitForSelector('[data-testid="collection-parent-select"]');
-    const childVal = await page.evaluate(() => {
-      const sel = document.querySelector('[data-testid="collection-parent-select"]');
-      const opt = Array.from(sel.options).find((o) => o.textContent.includes('Operating Systems'));
-      return opt ? opt.value : '';
-    });
-    await page.selectOption('[data-testid="collection-parent-select"]', childVal);
-    await page.waitForTimeout(600);
-    await page.click('[data-testid="collection-save-btn"]');
-    await page.waitForSelector('[data-testid="collection-error"]', { timeout: 10000 });
-    await page.waitForTimeout(2600);
-    await page.locator('.modal-box button:has-text("취소"), .modal-box button:has-text("Cancel")').click();
-
-    // Soft delete demo paper -> Trash -> Permanent delete (keeps live JCloud clean!)
-    await page.click('[data-testid="soft-delete-btn"]');
-    await page.waitForTimeout(1000);
-    await page.click('[data-testid="nav-trash"]');
-    await page.waitForTimeout(1400);
-    await page.locator('[data-testid="paper-list"] .paper-card').first().click();
-    await page.waitForSelector('[data-testid="perm-delete-btn"]', { timeout: 8000 });
-    await page.waitForTimeout(1000);
-    await page.click('[data-testid="perm-delete-btn"]');
-    await page.waitForTimeout(800);
-    await waitRemaining(t0, clips[6].dur);
-
-    // SCENE 8: Code & DB Reflection Explanation Slide
-    t0 = markScene(7);
-    await renderHtmlSlide(page, makeCodeSlideHtml());
-    await injectOverlay(page, { caption: clips[7].caption });
-    await waitRemaining(t0, clips[7].dur);
-
-    // SCENE 9: Swagger UI -> Final Summary Outro
-    t0 = markScene(8);
-    await page.goto(`${JCLOUD_URL}/api-docs/`, { waitUntil: 'networkidle' });
-    await page.waitForSelector('.swagger-ui', { timeout: 10000 });
-    await injectOverlay(page, { caption: clips[8].caption });
-    await page.waitForTimeout(4800);
-    await renderHtmlSlide(page, makeOutroSlideHtml());
-    await injectOverlay(page, { caption: clips[8].caption });
-    await waitRemaining(t0, clips[8].dur);
+    mark('outro');
+    talk = say('outro');
+    await page.goto(BASE);
+    await page.locator(q('workspace')).waitFor();
+    await talk;
+    await sleep(800);
+    ok = true;
   } finally {
-    // Ensure demo paper is cleaned up if any scene errored mid-way
-    if (aliceToken) {
-      const check = await fetch(`${JCLOUD_URL}/api/papers?search=UniqueDemoVideoToken2026`, {
-        headers: { Authorization: `Bearer ${aliceToken}` },
-      })
-        .then((r) => r.json())
-        .catch(() => null);
-      for (const item of check?.items || []) {
-        await fetch(`${JCLOUD_URL}/api/papers/${item.id}/permanent`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${aliceToken}` },
-        }).catch(() => {});
-      }
-    }
-    const video = page.video();
-    await context.close();
-    const rawWebm = await video.path();
+    if (!ok) await page.screenshot({ path: path.join(__dirname, '.demo-error.png') }).catch(() => {});
+    await cdp.send('Page.stopScreencast').catch(() => {});
+    await Promise.all(writes);
     await browser.close();
-
-    console.log('[3/4] Muxing HD H.264 MP4 with synchronized Korean narration...');
-    // Build ffmpeg filter_complex to align each scene's WAV exactly at its recorded timestamp
-    const ffArgs = ['-y', '-i', rawWebm];
-    const filterParts = [];
-    const mixInputs = [];
-    for (let i = 0; i < timeline.length; i += 1) {
-      ffArgs.push('-i', timeline[i].wavPath);
-      const delayMs = Math.max(0, Math.round(timeline[i].startSec * 1000));
-      filterParts.push(`[${i + 1}:a]adelay=${delayMs}|${delayMs},volume=1.15[a${i}]`);
-      mixInputs.push(`[a${i}]`);
+    // Leave the live demo account exactly as it was
+    await api(token, 'DELETE', `/notes/${note.id}`).catch((e) => console.error('cleanup note:', e.message));
+    for (const p of (await api(token, 'GET', '/papers?limit=100')).items.filter((x) => !before.has(x.id))) {
+      await api(token, 'DELETE', `/papers/${p.id}`).catch(() => {});
+      await api(token, 'DELETE', `/papers/${p.id}/permanent`).catch((e) => console.error('cleanup paper:', e.message));
     }
-    filterParts.push(`${mixInputs.join('')}amix=inputs=${timeline.length}:duration=longest:normalize=0[aout]`);
-
-    ffArgs.push(
-      '-filter_complex',
-      filterParts.join(';'),
-      '-map',
-      '0:v:0',
-      '-map',
-      '[aout]',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'medium',
-      '-crf',
-      '22',
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-movflags',
-      '+faststart',
-      '-shortest',
-      outMp4
-    );
-
-    execFileSync(FFMPEG, ffArgs, { stdio: 'inherit' });
-    const stat = await fs.stat(outMp4);
-    const totalSec = (Date.now() - recordStartMs) / 1000;
-    console.log(`[4/4] Demo video created: ${outMp4} (${(stat.size / (1024 * 1024)).toFixed(2)} MB, ~${Math.round(totalSec)}s)`);
-
-    await fs.rm(workDir, { recursive: true, force: true });
   }
+  const total = now() - 0;
+  console.log(`[2/4] captured ${frames.length} frames`);
+
+  const end = Math.max(...cues.map((c) => c.at + c.dur)) + 1;
+  const list = ["ffconcat version 1.0"];
+  const start = frames.findLastIndex((f) => f.t <= t0);
+  const used = frames.slice(Math.max(0, start)).filter((f) => f.t < t0 + end);
+  used.forEach((f, i) => {
+    const from = Math.max(f.t, t0);
+    const to = i + 1 < used.length ? used[i + 1].t : t0 + end;
+    list.push(`file 'f/${path.basename(f.file)}'`, `duration ${Math.max(0.001, to - from).toFixed(4)}`);
+  });
+  list.push(`file 'f/${path.basename(used.at(-1).file)}'`);
+  await fs.writeFile(path.join(workDir, 'list.txt'), list.join('\n'));
+
+  const ts = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+  const ass = `[Script Info]
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
+Style: Sub,Malgun Gothic,38,&H00FFFFFF,&H00000000,&H00000000,1,1,0,0,2,60,60,34
+Style: Url,Consolas,24,&H00F8BD38,&H00000000,&H00000000,1,1,0,0,8,20,20,7
+[Events]
+Format: Layer, Start, End, Style, Text
+Dialogue: 0,0:00:00.00,${ts(end)},Url,${BASE}
+${cues.map((c) => `Dialogue: 0,${ts(c.at)},${ts(c.at + c.dur + 0.2)},Sub,${c.text}`).join('\n')}
+`;
+  await fs.writeFile(path.join(workDir, 'subs.ass'), ass);
+
+  const args = ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'list.txt'];
+  cues.forEach((c) => args.push('-i', path.basename(c.wav)));
+  const audio = cues.map((c, i) => `[${i + 1}:a]aresample=48000,adelay=${Math.round(c.at * 1000)}:all=1[a${i}]`);
+  args.push('-filter_complex',
+    [`[0:v]fps=30,scale=1920:920:flags=lanczos,pad=1920:1080:0:40:color=0x0f172a,ass=subs.ass,format=yuv420p[v]`,
+      ...audio, `${cues.map((_, i) => `[a${i}]`).join('')}amix=inputs=${cues.length}:normalize=0,volume=1.2[a]`].join(';'),
+    '-map', '[v]', '-map', '[a]', '-t', end.toFixed(2), '-c:v', 'libx264', '-preset', 'medium', '-crf', '20',
+    '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-movflags', '+faststart', outMp4);
+  execFileSync(FFMPEG, args, { cwd: workDir, stdio: 'inherit' });
+  console.log(`[4/4] ${outMp4} ${end.toFixed(1)}s ${((await fs.stat(outMp4)).size / 1048576).toFixed(1)}MB`);
+  if (end > 178) console.warn('WARNING: longer than 2:58');
 }
 
-main().catch((err) => {
-  console.error('Demo recording failed:', err);
-  process.exit(1);
-});
+main().catch((err) => { console.error('Demo recording failed:', err.message); process.exit(1); });
