@@ -8,7 +8,7 @@
 | **학번** | 202410034 |
 | **이름** | 승연 |
 | **진행 형태** | 개인 |
-| **사용 기술** | Vue 3, TypeScript, Vite, Node.js, Express 5, PostgreSQL 16, MinIO, Redis 7, BullMQ, PDF.js, Docker Compose, nginx, Google Gemini API |
+| **사용 기술** | Vue 3, TypeScript, Vite, Node.js, Express 5, PostgreSQL 16, MinIO, Redis 7, BullMQ, PDF.js, Docker Compose, nginx, OpenAlex API, Google Gemini API |
 | **GitHub** | `github.com/nguyenthingocduyen0405/research_lib` |
 | **커밋 SHA** | LMS 제출란에 기재 (이 보고서를 포함한 최종 커밋) |
 | **배포 주소** | `http://s.jedutools.io:23104` (JCloud, Ubuntu 24.04) |
@@ -36,7 +36,7 @@
 ### 구현한 기능
 - **인증·보안**: bcrypt(cost 10) 비밀번호 해시, JWT 발급 및 검증, helmet 보안 헤더, rate limiting, DOMPurify 기반 Markdown XSS 방어, PDF 내부 JavaScript 실행 차단(`isEvalSupported: false`)
 - **논문 및 PDF 관리**: 단일/다중 PDF 업로드, Crossref(DOI) 및 arXiv 공식 API 메타데이터 조회(추출 불가 시 임의 생성 금지), 브라우저 내장 PDF.js 뷰어 및 다운로드, 버전 히스토리 관리, 휴지통(소프트 삭제·복원·영구 삭제 및 용량 회수)
-- **비동기 PDF 파이프라인 및 학술 지표 자동 보강**: Redis 7 + BullMQ 백그라운드 워커가 MinIO 객체 존재·SHA-256 무결성 검증, `pdfjs-dist` 기반 페이지 수·본문 텍스트·실제 메타데이터 추출, PostgreSQL `tsvector` + GIN 전문 검색 인덱스 자동 갱신을 수행하며, 본문에서 추출한 DOI/arXiv ID 및 제목을 바탕으로 **OpenAlex 무료 공개 API**(실제 인용 수, 2년 평균 인용 `2yr_mean_citedness`)와 **CORE 학회/저널 등급(`A* / A / B / C`)** 을 자동 분류·저장합니다(미일치 시 임의 지표 생성 금지, 외부 API 장애 시에도 PDF 처리는 정상 `READY` 완료).
+- **비동기 PDF 처리와 학술 지표 보강**: BullMQ 워커가 MinIO의 PDF와 SHA-256 해시를 확인한 뒤 `pdfjs-dist`로 페이지 수, 본문, 메타데이터를 추출하고 PostgreSQL 전문 검색 인덱스를 갱신합니다. DOI·arXiv ID·제목으로 OpenAlex에서 논문 인용 수와 게재지의 2년 평균 피인용 수를 조회합니다. 게재지 등급은 CORE 학회 등급을 참고한 내부 규칙으로 분류하며, 일치하는 규칙이 없으면 비워 둡니다. 조회 실패 시에도 PDF 처리는 계속됩니다.
 - **AI 목차별 요약**: PDF 원문 옆에 논문의 목차별 핵심 내용을 사용자가 선택한 언어로 실시간 표시합니다. 저자가 직접 밝힌 **한계점과 향후 연구**는 원문 인용문과 함께 따로 정리하며, 서버가 인용문이 실제 논문에 있는지 확인한 항목만 보여 줍니다. 요약은 DB에 저장해 다시 열 때 AI를 호출하지 않고, AI를 사용할 수 없을 때는 원문에서 추출한 목차 개요로 대체합니다.
 - **동시성 및 분산 정합성 제어**: 부분 유일 인덱스(R1), `storage_quotas FOR UPDATE` 행 잠금(R3), 낙관적 잠금 `version`(R6), 결정적 `jobId` 멱등성(R7), 고정 순서 잠금 + `WITH RECURSIVE` 순환 방지(R8), Two-Phase State + 보상(Compensation) + **Transactional Outbox Relay** + 사후 정합성 조정(Reconciliation)
 - **검증 체계**: 실제 PostgreSQL 16 + Redis 7 + MinIO 연동 자동 테스트 **34건**(단위 13 + 통합 13 + 동시성/장애 주입/Outbox 복구 8), 기본 부하 테스트(200 req / concurrency 20), 실제 Chrome Playwright E2E 10건 및 화면 캡처
@@ -57,7 +57,7 @@
 불필요한 마이크로서비스나 Kubernetes를 도입하지 않고, 단일 코드베이스로 유지보수성과 배포 재현성을 확보하면서 무거운 PDF 처리를 분리하는 **모듈러 모놀리스 API + 독립 백그라운드 워커** 구조를 채택했습니다.
 
 ![도식 1. ResearchHub 시스템 아키텍처](./diagrams/architecture.svg)
-*도식 1. 시스템 아키텍처. 브라우저(Vue 3 + PDF.js)는 nginx 동일 출처를 통해 Express 5 API와 통신하며, 무거운 PDF 검증·텍스트 추출·FTS 인덱싱은 Redis/BullMQ 백그라운드 워커가 비동기 처리합니다. PostgreSQL의 `processing_jobs` 테이블은 Transactional Outbox 역할을 겸하여 Redis 큐 등록 누락을 자동 복구합니다.*
+*도식 1. Express는 요약 요청 시 Gemini에 논문 텍스트를 보내고 결과를 브라우저로 스트리밍합니다. OpenAlex는 API 서버의 메타데이터 조회와 워커의 PDF 처리에 모두 쓰입니다. 워커는 PostgreSQL의 `processing_jobs`를 확인해 Redis 큐에서 누락된 작업을 복구합니다.*
 
 | 계층 | 사용 기술 | 맡은 일 |
 |---|---|---|
@@ -68,10 +68,10 @@
 | 데이터베이스 | PostgreSQL 16 | 정규화 스키마, 제약조건·부분 유일 인덱스, 행 잠금, `tsvector` GIN 전문 검색, 감사 로그 |
 | 오브젝트 스토리지 | MinIO (S3 호환) | 버전별 PDF 바이너리 저장 (`users/{uid}/papers/{pid}/v{n}/{uuid}.pdf`) |
 | 작업 큐 | Redis 7 + BullMQ | 결정적 `jobId` 중복 방지, 지수 백오프 재시도(최대 3회), stalled job 감지 |
-| 외부 AI | Google Gemini API | 논문 본문의 목차별 요약 생성. API 키는 서버 환경 변수에만 두고 브라우저에는 전달하지 않음 |
+| 외부 서비스 | Gemini, OpenAlex, Crossref, arXiv | 논문 요약, 인용 지표 및 서지 정보 조회. Gemini API 키는 서버에서만 관리 |
 
 ### 상태 전이도
-문서 처리 상태(`papers.processing_status`)와 사용자의 읽기 상태(`reading_progress.status`)를 완전히 분리했습니다.
+문서 처리 상태(`papers.processing_status`)와 읽기 상태(`reading_progress.status`)를 따로 관리합니다.
 
 ![도식 2. 문서 처리 상태 및 읽기 상태 전이도](./diagrams/state-machine.svg)
 *도식 2. 핵심 상태 전이도. 왼쪽은 문서 처리 수명주기(`papers.processing_status`), 오른쪽은 개인 읽기 진행 상태(`reading_progress.status`)입니다. 허용되지 않은 상태 전이는 서버 화이트리스트(`PROCESSING_TRANSITIONS`)와 DB `CHECK` 제약으로 거절합니다.*
@@ -108,16 +108,17 @@
 | AI 요약 생성 | 소유자 | `owner_id` 일치, 휴지통이 아닌 논문, 추출된 본문 또는 초록 존재, 일일 한도(20회 / 30만 토큰) 이내 | `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`. 한도 초과 시 거절 대신 원문 추출 개요와 안내 표시 |
 | 정합성 조정·감사 로그 | 관리자 (`ADMIN`) | `role === 'ADMIN'` | `FORBIDDEN` |
 
-### 데이터 모델 (ERD — 핵심 17개 테이블 + AI 요약 2개 테이블)
+### 데이터 모델 (ERD — 19개 테이블)
 
 ![도식 3. ResearchHub 데이터 모델 ERD](./diagrams/erd.svg)
-*도식 3. ERD. 실선은 필수 관계(`NOT NULL`), 점선은 선택 관계(`NULL` 허용)입니다. 업무 규칙 R1(활성 논문 부분 유일 인덱스 3종), R3(`used_bytes <= quota_bytes`), R5(`READY` 시 `pdf_verified = TRUE` 강제), R6(`version`), R7(`idempotency_key UNIQUE`), R8(`parent_id <> id`)을 데이터베이스 제약으로 직접 뒷받침했습니다. 이후 추가한 AI 요약용 `paper_summaries`, `llm_usage_logs`는 도식에 없으며 아래 표에 정리했습니다.*
+*도식 3. 실선은 필수 외래 키, 점선은 선택 외래 키입니다. 논문을 영구 삭제하면 요약은 함께 삭제되고 사용 기록의 `paper_id`는 `NULL`로 바뀝니다.*
 
 | 테이블 | 주요 칼럼 | 핵심 제약 및 인덱스 |
 |---|---|---|
 | `users` | `id, email, password_hash, name, role, preferred_language` | `email UNIQUE`, `role IN ('USER','ADMIN')` |
 | `storage_quotas` | `user_id(PK), quota_bytes, used_bytes` | `CHECK (used_bytes >= 0 AND used_bytes <= quota_bytes)` |
-| `papers` | `id, owner_id, title, abstract, publication_year, venue, doi, arxiv_id, keywords, processing_status, pdf_verified, current_version_id, file_sha256, full_text, search_vector, version, deleted_at` | 활성 논문(`deleted_at IS NULL`) 대상 3종 부분 `UNIQUE`(DOI, arXiv, SHA-256), `CHECK (processing_status <> 'READY' OR (current_version_id IS NOT NULL AND pdf_verified = TRUE))`, `GIN (search_vector)` |
+| `papers` | `id, owner_id, title, abstract, publication_year, venue, doi, arxiv_id, keywords, processing_status, pdf_verified, current_version_id, file_sha256, full_text, search_vector, version, deleted_at` | 소유자별 활성 논문에 DOI·arXiv ID·SHA-256 부분 `UNIQUE` 적용. `READY`는 현재 버전과 PDF 검증 필수. 전문 검색은 `GIN (search_vector)` 사용 |
+| `papers` 학술 지표 | `openalex_id, citation_count, venue_if_2yr, venue_rank, metrics_source, metrics_updated_at` | OpenAlex 논문 ID, 논문 인용 수, 게재지 2년 평균 피인용 수, 내부 등급(`A*/A/B/C`), 지표 출처와 갱신 시각. 미확인 값은 `NULL` |
 | `authors`, `paper_authors` | `id, name, normalized_name` / `paper_id, author_id, position` | 저자 정규화 및 저자 순서 보존 |
 | `paper_files` | `id, owner_id, storage_key, original_filename, size_bytes, sha256, page_count, storage_verified, upload_state` | `storage_key UNIQUE`, 물리 파일과 DB 추적 분리 |
 | `paper_versions` | `id, paper_id, version_number, file_id, status, change_note, extracted_text, extracted_meta` | `UNIQUE (paper_id, version_number)` |
@@ -127,8 +128,8 @@
 | `research_notes` | `id, paper_id, title, content_markdown, 8개 구조화 필드, version` | `version` 기반 낙관적 잠금(R6) |
 | `paper_relations` | `id, owner_id, source_paper_id, target_paper_id, relation_type, reason` | `CHECK (source <> target)`, `UNIQUE (owner, source, target)` |
 | `processing_jobs` | `id, paper_id, paper_version_id, idempotency_key, bull_job_id, status, attempts` | `idempotency_key UNIQUE` (R7 + Transactional Outbox) |
-| `paper_summaries` | `id, paper_id, owner_id, language, content_hash, overview, sections, outlook, model, input_tokens, output_tokens, truncated` | `UNIQUE (paper_id, language, content_hash)`(본문이 바뀌면 새 요약), `language IN ('ko','en','vi')`, 논문 영구 삭제 시 `CASCADE` |
-| `llm_usage_logs` | `id, user_id, paper_id, model, status, input_tokens, output_tokens, error_code` | 사용자별 일일 호출·토큰 한도 계산, 실패 원인 기록 |
+| `paper_summaries` | `id, paper_id, paper_version_id, owner_id, language, content_hash, overview, sections, outlook, model, input_tokens, output_tokens, truncated` | `UNIQUE (paper_id, language, content_hash)`(본문이 바뀌면 새 요약), `language IN ('ko','en','vi')`, 논문 영구 삭제 시 `CASCADE` |
+| `llm_usage_logs` | `id, user_id, paper_id, model, status, input_tokens, output_tokens, error_code, created_at` | 사용자별 일일 호출·토큰 한도 계산, 실패 원인 기록 |
 | `audit_logs` | `id, actor_id, action, target_type, target_id, before_state, after_state, reason` | `actor_id ON DELETE SET NULL` |
 
 ### 주요 REST API
@@ -145,7 +146,7 @@
 | `GET`, `PATCH` | `/api/papers/:id` | 소유자 | 논문 상세 조회, 메타데이터 수정(R6 `version` 낙관적 잠금 필수) |
 | `POST` | `/api/papers/:id/versions` | 소유자 | 기존 논문의 새 PDF 버전(`v2+`) 업로드(R10 단조 증가) |
 | `POST` | `/api/papers/:id/retry` | 소유자 | `FAILED` 상태 작업 재시도(`FAILED → PENDING`, R10) |
-| `POST` | `/api/papers/:id/enrich` | 소유자 | OpenAlex 인용 수·2년 평균 인용 및 CORE 학회 등급 자동 재조회(R2 소유권 검증) |
+| `POST` | `/api/papers/:id/enrich` | 소유자 | OpenAlex 인용 지표 재조회 및 내부 규칙에 따른 게재지 등급 갱신(R2) |
 | `GET` | `/api/papers/:id/pdf`, `/download` | 소유자 | PDF.js 인라인 스트림 및 다운로드(R2 소유권 검증) |
 | `GET`, `POST` | `/api/papers/:id/summary`, `/summary/stream` | 소유자 | 저장된 AI 요약 조회(AI 호출 없음), 요약 생성 및 SSE 실시간 전송 |
 | `DELETE` | `/api/papers/:id` | 소유자 | 소프트 삭제(휴지통 이동, 진행 중 작업 `CANCELED`) |
@@ -221,7 +222,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **PostgreSQL 16** | `SELECT FOR UPDATE` 행 잠금, 부분 유일 인덱스, `CHECK` 제약, `WITH RECURSIVE`, `tsvector` + GIN 전문 검색을 단일 DB 엔진에서 정합하게 지원합니다. |
 | **워커 PDF 파서로 `pdfjs-dist`** | 프론트엔드 PDF 뷰어와 동일한 Mozilla 엔진을 Node.js 워커에서도 `isEvalSupported: false`로 실행하여, Python 이중 런타임·네이티브 컴파일 의존성을 없애고 Windows·Linux Docker 이식성을 확보했습니다. |
 | **장애 주입 스위치 (`FAULT_INJECT`)** | `FAIL_AFTER_MINIO_UPLOAD`, `FAIL_AFTER_MINIO_NO_COMPENSATE`, `FAIL_BEFORE_REDIS_ENQUEUE`, `FAIL_WORKER_ONCE` 및 `WORKER_TEST_DELAY_MS`로 보상·Outbox 복구·재시도·정합성 조정이 실제 동작함을 테스트로 증명합니다. |
-| **Gemini `3.5-flash-lite` + 예비 `3.1-flash-lite`** | 개발 중 직접 측정한 결과 첫 내용은 약 1–4초, 전체는 약 4–10초에 표시되었습니다. 처음 고려한 예비 모델 `3.6-flash`는 짧은 질문에도 약 18–88초가 걸려 교체했습니다. |
+| **Gemini `3.5-flash-lite` + 예비 `3.1-flash-lite`** | 그림 11은 `3.1-flash-lite`로 ResNet 논문(12쪽)을 한국어로 요약한 사례입니다(관찰 1회). 화면상 9초 경과 시 2개 섹션이 완성됐습니다. 첫 응답과 전체 완료 시간은 확인할 수 없습니다. |
 | **동일 출처 nginx 배포** | 화면과 `/api`, `/api-docs`를 하나의 출처로 묶어 배포 환경에서 CORS 오류나 `localhost` 하드코딩 문제를 원천 차단합니다. |
 
 ### 재사용 범위와 새로 만든 부분
@@ -243,7 +244,8 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **Q6** | Crossref/arXiv/PDF에서 일부 메타데이터가 비어 있으면? | 빈 값/`null` 그대로 저장하며 절대 임의 텍스트를 생성하지 않습니다. 사용자가 화면에서 직접 보완할 수 있습니다. |
 | **Q7** | 호스트 포트 충돌 방지 (로컬 개발) | 로컬 머신의 기존 PostgreSQL(`5432`)과 충돌하지 않도록 `docker-compose.yml`의 호스트 포트를 기본 `5433`으로 매핑하고, 컨테이너 내부 통신은 표준 `5432`를 유지했습니다. |
 
-### 개발 중 발견하고 해결한 실제 문제
+<h3 style="break-before: page; margin-top: 0">개발 중 발견하고 해결한 실제 문제</h3>
+
 1. **MinIO 공식 Docker Hub 이미지 배포 중단 문제**  
    `docker compose up` 실행 시 `minio/minio` 이미지가 `pull access denied` 오류를 반환했습니다. MinIO 커뮤니티 Docker Hub/Quay 이미지 배포 중단 정책을 확인하고, S3 완전 호환 공개 이미지(`pgsty/minio:latest`)로 교체하여 컨테이너 기동과 헬스 체크를 통과시켰습니다.
 2. **Inspector 탭 바의 Flexbox 세로 축소 결함 (Playwright 브라우저 검증으로 발견)**  
@@ -273,7 +275,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **U3** | R10 | 없음 | 허용/비허용 처리·읽기 상태 전이 호출 | 허용만 통과, `UPLOADING→READY` 등 예외 | **PASS** |
 | **U4** | 인용 | 샘플 논문 | BibTeX·RIS 생성 | 유효한 `@inproceedings`, `TY - JOUR` 생성 | **PASS** |
 | **U5** | R4/워커 | 2쪽 PDF | `pdfjs-dist` 텍스트·메타 추출 및 UTF-8 파일명 복원 | `pageCount=2`, 본문·제목·저자·한글/베트남어 파일명 정상 복원 | **PASS** |
-| **U6** | 학술 지표/CORE | 없음 | CORE `A*/A/B/C` 학회·저널, arXiv 프리프린트, 미확인 학회 분류 | 공식 등급 매핑, 프리프린트·미확인 학회는 `null`(임의 생성 금지) | **PASS** |
+| **U6** | 학술 지표/CORE | 없음 | 학회·저널명, arXiv, 미등록 학회 분류 | 내부 규칙에 따라 `A*/A/B/C` 부여, 프리프린트·미확인 학회는 `null` | **PASS** |
 | **U7** | 학술 지표/ID | PDF 본문 텍스트 | 본문 DOI·arXiv 정규식 추출 및 제목 유사도 가드 | DOI/arXiv 정규화 추출, 무관 제목 유사도 `< 0.3` 차단 | **PASS** |
 | **U8** | AI 요약 | 머리글·표·참고문헌이 섞인 본문 | 본문 정리 | 반복 머리글·참고문헌 제거, 길이 제한 준수 | **PASS** |
 | **U9** | AI 요약 | 정상·비정상 AI 응답 | JSON 해석, AI 없는 개요 생성 | 정상만 통과, 원문 섹션 추출 | **PASS** |
@@ -291,7 +293,7 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **T8** | R8 | `A → B → C` | `A.parent = A`, `A.parent = C` 시도 | 둘 다 `409 COLLECTION_CYCLE` | **PASS** |
 | **T9** | R9/R3 | `READY` 논문 | 소프트 삭제 → 검색 → 휴지통 → 복원 → 영구 삭제 | 검색 제외, 복원 성공, MinIO 삭제 및 쿼터 원복 | **PASS** |
 | **T10** | R10 | `READY` v1 논문 | `READY` 재시도, v2 업로드, 읽기 이력, 인용, 대시보드 | `409`, `v2` 승격, 진행률 100%, 인용·대시보드 일치 | **PASS** |
-| **T11** | 학술 지표/R2/장애 격리 | 모의 OpenAlex 서버 + 워커 | PDF 본문 DOI 자동 보강, `/enrich`(소유자 vs Bob), `venueRank=A*` 필터·인용/IF 정렬, OpenAlex `503` 장애 주입 | 인용 수·2yr-IF·`A*` 자동 저장, Bob `403`, 필터·정렬 일치, `503` 장애 시에도 PDF 정상 `READY` | **PASS** |
+| **T11** | 지표/R2 | 모의 OpenAlex 서버와 워커 | DOI 보강, `/enrich` 권한, 필터·정렬, `503` 주입 | 인용 수·게재지 2년 평균 피인용 수·`A*` 저장, Bob `403`, 필터·정렬 정상, 장애 시 `READY` | **PASS** |
 | **T12** | AI 요약/R2 | 모의 Gemini 서버 | 생성·재조회·동시 요청, Bob 접근, `429`, 일일 한도 초과 | 캐시 재사용, 동시 요청 1회 호출, Bob `403`, 예비 모델 전환, 개요로 대체 | **PASS** |
 | **T13** | AI 장애 | 모의 Gemini 서버 | 잘린 출력, 잘못된 API 키, 전송 중 끊김 | 완성된 섹션 보존, 인증 오류 안내, 재시도 성공 | **PASS** |
 | **C1** | R1 (#1) | 빈 라이브러리 | 동일 PDF 2건 동시 업로드(`Promise.all`) | 1건 `201`, 1건 `409 DUPLICATE_PAPER`, DB 1건 | **PASS** |
@@ -349,13 +351,13 @@ tests 35 | pass 35 | fail 0 | duration_ms 16367.2
 **(10) OpenAPI 3.0 API 문서.** `/api-docs`에서 전체 엔드포인트 스키마와 오류 코드를 확인하고 직접 호출할 수 있습니다.
 
 ### 실제 AI 동작 확인
-실제 Gemini API로 arXiv 논문 "Deep Residual Learning for Image Recognition"을 요약한 화면입니다. 위의 자동 화면 검증 10건과 별도로 확인했습니다.
+Gemini API로 논문 “Deep Residual Learning for Image Recognition”을 한국어로 요약했습니다.
 
-![(11) AI 요약 생성 중](./evidence/11-ai-summary-progress.png)
-**(11) AI 요약 생성 중.** 왼쪽 원문을 보면서 오른쪽에서 완료된 섹션 수와 경과 시간을 확인할 수 있습니다.
+<figure style="margin: 0; break-inside: avoid;"><img src="./evidence/11-ai-summary-progress.png" alt="ResNet 논문 한국어 요약 진행 화면" style="width: 94%"><figcaption><strong>(11) 요약 생성 중.</strong> 요약을 시작한 지 9초 후, 오른쪽에 두 개의 섹션이 표시됩니다.</figcaption></figure>
 
-![(12) 한계점과 향후 연구](./evidence/12-ai-limitations-future-work.png)
-**(12) 한계점과 향후 연구.** 각 항목 아래에 서버가 원문과 대조한 인용문을 함께 표시합니다.
+
+<figure style="margin: 0; break-inside: avoid;"><img src="./evidence/12-ai-limitations-future-work.png" alt="한계점과 향후 연구의 원문 인용" style="width: 94%"><figcaption><strong>(12) 한계점과 향후 연구.</strong> 각 항목 아래에 서버가 원문과 대조한 인용문을 함께 표시합니다.</figcaption></figure>
+
 
 ### 배포 환경 확인 (JCloud 외부 네트워크 검증)
 JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 스택을 배포한 뒤, 서버 내부 `localhost`가 아니라 **외부 네트워크**에서 `node tools/verify-deploy.mjs http://s.jedutools.io:23104`로 다음 항목을 직접 확인했습니다(원본 로그: [`docs/evidence/deploy-verify-output.txt`](./evidence/deploy-verify-output.txt)). 검증용으로 업로드한 테스트 논문은 확인 직후 영구 삭제하여 배포 데이터를 깨끗하게 유지했습니다.
@@ -376,10 +378,11 @@ JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 �
 ## 05. 기여와 자료 활용
 
 - **진행 형태**: 개인 프로젝트로 요구사항 분석, 아키텍처·DB 설계, 백엔드/워커/프론트엔드 구현, 테스트 자동화 및 문서화 전 과정을 수행했습니다.
-- **AI 활용 및 검증 원칙**: 설계 초안, 코드 작성, 테스트 케이스 보강에 AI 도구를 활용했으나, 생성된 모든 코드와 설정은 실제 PostgreSQL 16·Redis 7·MinIO·Chrome 브라우저에서 직접 실행해 검증했습니다. 실행 및 검토 중 드러난 4가지 실제 결함(MinIO Docker Hub 이미지 중단, `.tabs` Flexbox 세로 축소 버그, `db:reset` 시 Redis BullMQ `jobId` 잔존 문제, DB `PENDING` 커밋 후 Redis 큐 등록 누락 복구)은 직접 원인을 규명하고 수정·재검증했습니다.
-- **AI 활용 기록 (AI 요약 기능)**: Claude Code를 사용해 AI 요약 코드의 오류 수정, 테스트 작성, 서버 배포와 이 보고서의 갱신을 진행했습니다. 예를 들어 AI가 작성한 인용문 검증 코드가 표로 나뉜 실제 문장까지 제외하는 것을 ResNet 논문으로 발견해 수정했고, 실제 인용과 단어를 바꾼 인용을 모두 넣은 `U13`으로 결과를 확인했습니다.
+- **개발 보조 도구**: 설계 초안 작성, 코드 구현과 오류 수정, 테스트 작성, 서버 배포 및 보고서 수정 과정에서 Claude Code 등 AI 도구의 도움을 받았습니다.
+- **직접 검증한 내용**: PostgreSQL 16, Redis 7, MinIO 환경에서 코드를 실행하고 Chrome에서 동작을 확인했습니다. 예를 들어 ResNet 논문에서 표 때문에 한 문장이 둘로 나뉘자 실제 인용문이 검증에서 제외됐습니다. 인용문 비교 로직을 수정한 뒤 `U13` 테스트로 원문과 일치하는 인용은 통과하고 단어가 바뀐 인용은 걸러지는지 확인했습니다.
 - **서비스에서 사용하는 AI**: 논문 요약은 Google Gemini API가 생성합니다. 요약은 참고용이며 정확한 내용은 원문에서 확인해야 합니다.
 - **참고 자료**: 웹서비스설계 강의자료 및 이전 과제(`report.pdf`), PostgreSQL 16 공식 문서(트랜잭션, `FOR UPDATE`, `tsvector`, `WITH RECURSIVE`), Express 5 / Vue 3 / BullMQ / PDF.js / Playwright 공식 문서, Crossref REST API, arXiv Atom API 및 Google Gemini API 문서.
+- **학술 지표 출처**: [OpenAlex 논문 인용 수](https://help.openalex.org/data/works/citations/)와 [게재지 지표](https://help.openalex.org/data/sources/attributes/), [CORE 학회 등급표](https://portal.core.edu.au/conf-ranks/?by=all&search=&source=CORE2023). `venue_if_2yr`는 OpenAlex의 `2yr_mean_citedness`를 저장합니다. 게재지 등급은 `venueRanking.js`의 내부 분류 결과입니다.
 
 ---
 
@@ -394,7 +397,8 @@ JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 �
 | **스캔 이미지 PDF OCR** | 텍스트 레이어 추출만 지원 | Tesseract OCR 전용 BullMQ 워커 큐 추가 |
 | **HTTPS(로컬/IP 배포)** | 도메인·인증서 없는 환경에서는 HTTP 제공 | JCloud 도메인 연결 시 nginx + Let's Encrypt TLS 적용 |
 | **AI 요약의 정확성** | 인용문이 원문에 있는지는 확인하지만, AI의 해석이 맞는지까지 보장하지는 못함. 특히 한계점은 실행할 때마다 선택이 조금 다를 수 있음 | 사용자가 항목을 수정하거나 신고하는 기능 추가 |
-| **외부 AI 의존** | Gemini 과부하 시 10–20초 이상 걸릴 수 있으며, 12만 자를 넘는 논문은 중간 일부를 생략하고 화면에 표시 | 긴 논문 분할 요약, 요약 작업의 백그라운드 큐 처리 |
+| **외부 AI 의존** | Gemini 부하에 따라 요약이 지연될 수 있으며, 본문이 12만 자를 넘으면 중간 일부를 생략하고 화면에 표시 | 긴 논문 분할 요약, 요약 작업의 백그라운드 큐 처리 |
+| **개인정보와 미공개 논문** | 새 요약을 생성할 때 서버가 제목·저자·게재지·연도·초록과 추출한 본문을 Gemini API로 전송합니다. 저자 정보나 미공개 연구 내용이 외부에 전달될 수 있습니다. | 전송 전에 대상 항목을 알리고 동의를 받도록 개선합니다. 민감한 문서는 외부 전송 없이 원문에서 목차만 추출하는 옵션을 추가합니다. |
 | **시맨틱 검색·인용 그래프** | 미구현 | `pgvector` 시맨틱 검색, 인용 그래프 시각화 |
 
 ---

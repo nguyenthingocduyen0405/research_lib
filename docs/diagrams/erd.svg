@@ -1,174 +1,110 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 520" width="940" height="520" font-family="'Malgun Gothic', 'Segoe UI', sans-serif">
-  <rect x="0" y="0" width="940" height="520" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
-
-  <!-- Helper style comments: Tables -->
-  <!-- users -->
-  <g transform="translate(22, 24)">
-    <rect width="195" height="122" rx="5" fill="#fff" stroke="#1e293b" stroke-width="1.4"/>
-    <rect width="195" height="24" rx="5" fill="#1e293b"/>
-    <text x="97" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">users</text>
-    <text x="8" y="42" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id (BIGSERIAL)</text>
-    <text x="8" y="57" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#7c3aed">UQ</tspan> email (TEXT)</text>
-    <text x="8" y="72" font-size="9.5" fill="#0f172a">   password_hash, name</text>
-    <text x="8" y="87" font-size="9.5" fill="#0f172a">   role (USER | ADMIN)</text>
-    <text x="8" y="102" font-size="9.5" fill="#0f172a">   preferred_language</text>
-    <text x="8" y="116" font-size="9" fill="#64748b">   created_at, updated_at</text>
-  </g>
-
-  <!-- storage_quotas -->
-  <g transform="translate(22, 178)">
-    <rect width="195" height="84" rx="5" fill="#fff" stroke="#0f766e" stroke-width="1.4"/>
-    <rect width="195" height="24" rx="5" fill="#0f766e"/>
-    <text x="97" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">storage_quotas (R3)</text>
-    <text x="8" y="42" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK,FK</tspan> user_id → users.id</text>
-    <text x="8" y="57" font-size="9.5" fill="#0f172a">   quota_bytes, used_bytes</text>
-    <text x="8" y="75" font-size="8.6" font-weight="700" fill="#0f766e">CHECK (0 &lt;= used &lt;= quota)</text>
-  </g>
-
-  <!-- collections -->
-  <g transform="translate(22, 294)">
-    <rect width="195" height="106" rx="5" fill="#fff" stroke="#2563eb" stroke-width="1.4"/>
-    <rect width="195" height="24" rx="5" fill="#2563eb"/>
-    <text x="97" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">collections (R8)</text>
-    <text x="8" y="42" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id</text>
-    <text x="8" y="57" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#d97706">FK</tspan> owner_id → users.id</text>
-    <text x="8" y="72" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#d97706">FK</tspan> parent_id → collections.id</text>
-    <text x="8" y="86" font-size="9.5" fill="#0f172a">   name, description, color</text>
-    <text x="8" y="100" font-size="8.6" font-weight="700" fill="#2563eb">CHECK (parent_id &lt;&gt; id)</text>
-  </g>
-
-  <!-- tags & paper_tags -->
-  <g transform="translate(22, 424)">
-    <rect width="195" height="76" rx="5" fill="#fff" stroke="#4f46e5" stroke-width="1.3"/>
-    <rect width="195" height="22" rx="5" fill="#4f46e5"/>
-    <text x="97" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">tags / paper_tags</text>
-    <text x="8" y="38" font-size="9.3" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id, <tspan font-weight="700" fill="#d97706">FK</tspan> owner_id</text>
-    <text x="8" y="52" font-size="9.3" fill="#0f172a"><tspan font-weight="700" fill="#7c3aed">UQ</tspan> (owner_id, normalized_name)</text>
-    <text x="8" y="67" font-size="9.2" fill="#475569">M:N via paper_tags(paper_id, tag_id)</text>
-  </g>
-
-  <!-- CENTRAL: papers -->
-  <g transform="translate(280, 24)">
-    <rect width="265" height="224" rx="6" fill="#fff" stroke="#1d4ed8" stroke-width="2"/>
-    <rect width="265" height="26" rx="6" fill="#1d4ed8"/>
-    <text x="132" y="17" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff">papers (Core Aggregate: R1, R5, R6, R9)</text>
-    <text x="10" y="44" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id (BIGSERIAL)</text>
-    <text x="10" y="59" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#d97706">FK</tspan> owner_id → users.id</text>
-    <text x="10" y="74" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#d97706">FK</tspan> current_version_id → paper_versions.id</text>
-    <text x="10" y="89" font-size="9.5" fill="#0f172a">   title, abstract, publication_year, venue</text>
-    <text x="10" y="104" font-size="9.5" fill="#0f172a"><tspan font-weight="700" fill="#7c3aed">UQ*</tspan> normalized_doi, normalized_arxiv_id, file_sha256</text>
-    <text x="10" y="119" font-size="9.5" fill="#0f172a">   keywords[], authors_text, is_favorite</text>
-    <text x="10" y="134" font-size="9.5" fill="#0f172a">   processing_status, pdf_verified</text>
-    <text x="10" y="149" font-size="9.5" fill="#0f172a">   full_text, search_vector (GIN TSVECTOR)</text>
-    <text x="10" y="164" font-size="9.5" fill="#0f172a">   version (INT, R6), deleted_at (R9)</text>
-    <line x1="8" y1="173" x2="257" y2="173" stroke="#cbd5e1"/>
-    <text x="10" y="187" font-size="8.4" font-weight="700" fill="#1d4ed8">UQ* partial WHERE deleted_at IS NULL (per owner)</text>
-    <text x="10" y="201" font-size="8.4" font-weight="700" fill="#dc2626">CHECK (status &lt;&gt; 'READY' OR</text>
-    <text x="16" y="214" font-size="8.4" font-weight="700" fill="#dc2626">(current_version_id IS NOT NULL AND pdf_verified))</text>
-  </g>
-
-  <!-- collection_papers & authors/paper_authors -->
-  <g transform="translate(280, 272)">
-    <rect width="265" height="68" rx="5" fill="#fff" stroke="#475569" stroke-width="1.3"/>
-    <rect width="265" height="22" rx="5" fill="#475569"/>
-    <text x="132" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">collection_papers / authors &amp; paper_authors</text>
-    <text x="10" y="39" font-size="9.3" fill="#0f172a">collection_papers: PK(collection_id, paper_id)</text>
-    <text x="10" y="55" font-size="9.3" fill="#0f172a">authors(normalized_name UQ) ↔ paper_authors(pos)</text>
-  </g>
-
-  <!-- research_notes -->
-  <g transform="translate(280, 362)">
-    <rect width="265" height="138" rx="5" fill="#fff" stroke="#7c3aed" stroke-width="1.4"/>
-    <rect width="265" height="24" rx="5" fill="#7c3aed"/>
-    <text x="132" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">research_notes (R6) &amp; paper_relations</text>
-    <text x="10" y="42" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id, <tspan font-weight="700" fill="#d97706">FK</tspan> paper_id, <tspan font-weight="700" fill="#d97706">FK</tspan> owner_id</text>
-    <text x="10" y="57" font-size="9.4" fill="#0f172a">   title, content_markdown</text>
-    <text x="10" y="72" font-size="9.2" fill="#334155">   8 structured fields (Problem..Ideas)</text>
-    <text x="10" y="87" font-size="9.4" font-weight="700" fill="#7c3aed">   version (INT — Optimistic Lock R6)</text>
-    <line x1="8" y1="95" x2="257" y2="95" stroke="#e2e8f0"/>
-    <text x="10" y="110" font-size="9.2" fill="#0f172a"><tspan font-weight="700">paper_relations</tspan>: source_paper_id, target_paper_id</text>
-    <text x="10" y="125" font-size="8.7" fill="#475569">CHECK (source &lt;&gt; target), UQ (owner, source, target)</text>
-  </g>
-
-  <!-- RIGHT COLUMN: paper_versions, paper_files, processing_jobs, reading, audit_logs -->
-  <g transform="translate(610, 24)">
-    <rect width="308" height="106" rx="5" fill="#fff" stroke="#0891b2" stroke-width="1.5"/>
-    <rect width="308" height="24" rx="5" fill="#0891b2"/>
-    <text x="154" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">paper_versions (R10) &amp; paper_files (R4, R5)</text>
-    <text x="10" y="42" font-size="9.3" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id, <tspan font-weight="700" fill="#d97706">FK</tspan> paper_id, <tspan font-weight="700" fill="#d97706">FK</tspan> file_id, version_number</text>
-    <text x="10" y="57" font-size="9.3" fill="#0f172a">   status, extracted_text, extracted_meta (JSONB)</text>
-    <text x="10" y="71" font-size="8.7" font-weight="700" fill="#0891b2">UQ (paper_id, version_number)</text>
-    <line x1="8" y1="77" x2="300" y2="77" stroke="#e2e8f0"/>
-    <text x="10" y="92" font-size="9.1" fill="#0f172a"><tspan font-weight="700">paper_files</tspan>: storage_key(UQ), sha256, size_bytes, storage_verified</text>
-  </g>
-
-  <g transform="translate(610, 148)">
-    <rect width="308" height="96" rx="5" fill="#fff" stroke="#d97706" stroke-width="1.5"/>
-    <rect width="308" height="24" rx="5" fill="#d97706"/>
-    <text x="154" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">processing_jobs (Outbox + R7)</text>
-    <text x="10" y="42" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id, <tspan font-weight="700" fill="#d97706">FK</tspan> paper_id, <tspan font-weight="700" fill="#d97706">FK</tspan> paper_version_id</text>
-    <text x="10" y="57" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#7c3aed">UQ</tspan> idempotency_key, bull_job_id</text>
-    <text x="10" y="72" font-size="9.4" fill="#0f172a">   status (QUEUED|PROCESSING|COMPLETED|FAILED|CANCELED)</text>
-    <text x="10" y="87" font-size="9" fill="#92400e">   attempts, max_attempts, last_error</text>
-  </g>
-
-  <g transform="translate(610, 264)">
-    <rect width="308" height="106" rx="5" fill="#fff" stroke="#16a34a" stroke-width="1.4"/>
-    <rect width="308" height="24" rx="5" fill="#16a34a"/>
-    <text x="154" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">reading_progress &amp; reading_history</text>
-    <text x="10" y="42" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK,FK</tspan> paper_id → papers.id (1:1)</text>
-    <text x="10" y="57" font-size="9.4" fill="#0f172a">   status (UNREAD | READING | COMPLETED)</text>
-    <text x="10" y="72" font-size="9.4" fill="#0f172a">   current_page, total_pages, progress_percent (0..100)</text>
-    <text x="10" y="87" font-size="9.2" fill="#15803d">   last_read_at, completed_at</text>
-    <text x="10" y="100" font-size="8.9" fill="#475569">reading_history (1:N): from_status, to_status, recorded_at</text>
-  </g>
-
-  <g transform="translate(610, 390)">
-    <rect width="308" height="110" rx="5" fill="#fff" stroke="#334155" stroke-width="1.4"/>
-    <rect width="308" height="24" rx="5" fill="#334155"/>
-    <text x="154" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">audit_logs</text>
-    <text x="10" y="42" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#2563eb">PK</tspan> id (BIGSERIAL)</text>
-    <text x="10" y="57" font-size="9.4" fill="#0f172a"><tspan font-weight="700" fill="#d97706">FK</tspan> actor_id → users.id (ON DELETE SET NULL)</text>
-    <text x="10" y="72" font-size="9.4" fill="#0f172a">   action, target_type, target_id</text>
-    <text x="10" y="87" font-size="9.4" fill="#0f172a">   before_state (JSONB), after_state (JSONB), reason</text>
-    <text x="10" y="101" font-size="9" fill="#64748b">   created_at (Immutable audit trail)</text>
-  </g>
-
-  <!-- Relationship lines -->
-  <!-- users 1:1 storage_quotas -->
-  <line x1="118" y1="146" x2="118" y2="178" stroke="#0f766e" stroke-width="1.5"/>
-  <text x="124" y="166" font-size="9" fill="#0f766e">1:1</text>
-
-  <!-- users 1:N papers -->
-  <line x1="217" y1="78" x2="280" y2="78" stroke="#1d4ed8" stroke-width="1.6"/>
-  <text x="242" y="72" font-size="9" fill="#1d4ed8">1:N</text>
-
-  <!-- users 1:N collections -->
-  <path d="M 217 115 L 244 115 L 244 340 L 217 340" fill="none" stroke="#2563eb" stroke-width="1.3"/>
-  <text x="248" y="232" font-size="9" fill="#2563eb">1:N</text>
-
-  <!-- collections self-ref -->
-  <path d="M 22 336 L 8 336 L 8 372 L 22 372" fill="none" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="3 2"/>
-
-  <!-- collections <-> collection_papers <-> papers -->
-  <line x1="217" y1="312" x2="280" y2="312" stroke="#475569" stroke-width="1.3"/>
-  <line x1="412" y1="248" x2="412" y2="272" stroke="#475569" stroke-width="1.3"/>
-
-  <!-- papers 1:N notes -->
-  <line x1="412" y1="340" x2="412" y2="362" stroke="#7c3aed" stroke-width="1.3"/>
-
-  <!-- papers 1:N versions -->
-  <line x1="545" y1="76" x2="610" y2="76" stroke="#0891b2" stroke-width="1.6"/>
-  <text x="568" y="70" font-size="9" fill="#0891b2">1:N</text>
-
-  <!-- papers 1:N processing_jobs -->
-  <line x1="545" y1="186" x2="610" y2="186" stroke="#d97706" stroke-width="1.6"/>
-  <text x="568" y="180" font-size="9" fill="#d97706">1:N</text>
-
-  <!-- papers 1:1 reading_progress -->
-  <path d="M 545 224 L 578 224 L 578 308 L 610 308" fill="none" stroke="#16a34a" stroke-width="1.5"/>
-  <text x="582" y="268" font-size="9" fill="#16a34a">1:1</text>
-
-  <!-- Legend -->
-  <text x="280" y="513" font-size="9" fill="#64748b">실선: 필수 관계(NOT NULL FK)  |  점선: 선택 관계(NULL 허용, 예: collections.parent_id, audit_logs.actor_id)  |  총 17개 정규화 테이블</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="512" viewBox="0 0 940 512" font-family="Malgun Gothic, Segoe UI, sans-serif">
+<rect width="940" height="512" fill="#fff"/>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#53657a" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect x="15" y="12" width="224" height="96" rx="5" fill="#fff" stroke="#203653" stroke-width="1.5"/>
+<rect x="15" y="12" width="224" height="25" rx="4" fill="#203653" stroke="none" stroke-width="1.5"/>
+<text x="127.0" y="29.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">users</text>
+<text x="25" y="54" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">PK  id   ·   UQ  email</text>
+<text x="25" y="70" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">name, password_hash, role</text>
+<text x="25" y="86" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">preferred_language</text>
+<text x="25" y="102" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">created_at, updated_at</text>
+<rect x="15" y="132" width="224" height="70" rx="5" fill="#fff" stroke="#0f766e" stroke-width="1.5"/>
+<rect x="15" y="132" width="224" height="25" rx="4" fill="#0f766e" stroke="none" stroke-width="1.5"/>
+<text x="127.0" y="149.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">storage_quotas</text>
+<text x="25" y="174" fill="#0f766e" font-size="11.9" font-weight="400" text-anchor="start">PK / FK  user_id → users.id</text>
+<text x="25" y="190" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">used_bytes ≤ quota_bytes</text>
+<rect x="15" y="222" width="224" height="85" rx="5" fill="#fff" stroke="#1d4ed8" stroke-width="1.5"/>
+<rect x="15" y="222" width="224" height="25" rx="4" fill="#1d4ed8" stroke="none" stroke-width="1.5"/>
+<text x="127.0" y="239.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">collections  ·  collection_papers</text>
+<text x="25" y="264" fill="#1d4ed8" font-size="11.9" font-weight="700" text-anchor="start">FK  owner_id → users.id</text>
+<text x="25" y="280" fill="#1d4ed8" font-size="11.9" font-weight="700" text-anchor="start">FK  parent_id → collections.id (선택)</text>
+<text x="25" y="296" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">M:N   collection_id, paper_id</text>
+<rect x="15" y="327" width="224" height="72" rx="5" fill="#fff" stroke="#203653" stroke-width="1.5"/>
+<rect x="15" y="327" width="224" height="25" rx="4" fill="#203653" stroke="none" stroke-width="1.5"/>
+<text x="127.0" y="344.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">tags  ·  paper_tags</text>
+<text x="25" y="369" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">UQ  owner_id, normalized_name</text>
+<text x="25" y="385" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">M:N   tag_id, paper_id</text>
+<rect x="15" y="421" width="224" height="73" rx="5" fill="#fff" stroke="#203653" stroke-width="1.5"/>
+<rect x="15" y="421" width="224" height="25" rx="4" fill="#203653" stroke="none" stroke-width="1.5"/>
+<text x="127.0" y="438.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">authors  ·  paper_authors</text>
+<text x="25" y="463" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">UQ  normalized_name</text>
+<text x="25" y="479" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">M:N   author_id, paper_id, position</text>
+<rect x="303" y="12" width="322" height="195" rx="5" fill="#fff" stroke="#1d4ed8" stroke-width="1.5"/>
+<rect x="303" y="12" width="322" height="25" rx="4" fill="#1d4ed8" stroke="none" stroke-width="1.5"/>
+<text x="464.0" y="29.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">papers</text>
+<text x="313" y="54" fill="#1d4ed8" font-size="11.9" font-weight="400" text-anchor="start">PK  id   ·   FK  owner_id → users.id</text>
+<text x="313" y="70" fill="#1d4ed8" font-size="11.9" font-weight="700" text-anchor="start">FK  current_version_id → paper_versions.id (선택)</text>
+<text x="313" y="86" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">title, abstract, venue, publication_year</text>
+<text x="313" y="102" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">normalized_doi, normalized_arxiv_id, file_sha256</text>
+<text x="313" y="118" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">processing_status, pdf_verified, version, deleted_at</text>
+<text x="313" y="134" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">full_text, search_vector (GIN), keywords</text>
+<text x="313" y="150" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">openalex_id, citation_count, venue_if_2yr</text>
+<text x="313" y="166" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">venue_rank, metrics_source, metrics_updated_at</text>
+<text x="313" y="182" fill="#1d4ed8" font-size="11.9" font-weight="400" text-anchor="start">UQ  소유자별 활성 논문의 DOI, arXiv ID, 해시 각각</text>
+<text x="313" y="198" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">READY 조건   현재 버전 존재 및 PDF 검증 완료</text>
+<rect x="303" y="234" width="322" height="131" rx="5" fill="#fff" stroke="#6438aa" stroke-width="1.5"/>
+<rect x="303" y="234" width="322" height="25" rx="4" fill="#6438aa" stroke="none" stroke-width="1.5"/>
+<text x="464.0" y="251.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">paper_summaries</text>
+<text x="313" y="276" fill="#6438aa" font-size="11.9" font-weight="400" text-anchor="start">PK  id   ·   FK  owner_id → users.id</text>
+<text x="313" y="292" fill="#6438aa" font-size="11.9" font-weight="700" text-anchor="start">FK  paper_id → papers.id (CASCADE)</text>
+<text x="313" y="308" fill="#6438aa" font-size="11.9" font-weight="700" text-anchor="start">FK  paper_version_id → paper_versions.id (선택)</text>
+<text x="313" y="324" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">overview, sections, outlook, provider, model</text>
+<text x="313" y="340" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">input_tokens, output_tokens, truncated</text>
+<text x="313" y="356" fill="#6438aa" font-size="11.9" font-weight="400" text-anchor="start">UQ  paper_id, language, content_hash</text>
+<rect x="303" y="390" width="322" height="104" rx="5" fill="#fff" stroke="#6438aa" stroke-width="1.5"/>
+<rect x="303" y="390" width="322" height="25" rx="4" fill="#6438aa" stroke="none" stroke-width="1.5"/>
+<text x="464.0" y="407.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">llm_usage_logs</text>
+<text x="313" y="432" fill="#6438aa" font-size="11.9" font-weight="400" text-anchor="start">PK  id   ·   FK  user_id → users.id</text>
+<text x="313" y="448" fill="#6438aa" font-size="11.9" font-weight="700" text-anchor="start">FK  paper_id → papers.id (SET NULL)</text>
+<text x="313" y="464" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">language, provider, model, status, error_code</text>
+<text x="313" y="480" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">input_tokens, output_tokens, created_at</text>
+<rect x="686" y="12" width="239" height="103" rx="5" fill="#fff" stroke="#0f766e" stroke-width="1.5"/>
+<rect x="686" y="12" width="239" height="25" rx="4" fill="#0f766e" stroke="none" stroke-width="1.5"/>
+<text x="805.5" y="29.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">paper_versions  ·  paper_files</text>
+<text x="696" y="54" fill="#0f766e" font-size="11.9" font-weight="700" text-anchor="start">FK  paper_id → papers.id</text>
+<text x="696" y="70" fill="#0f766e" font-size="11.9" font-weight="700" text-anchor="start">FK  file_id → paper_files.id</text>
+<text x="696" y="86" fill="#0f766e" font-size="11.9" font-weight="400" text-anchor="start">UQ  paper_id, version_number</text>
+<text x="696" y="102" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">파일   storage_key, sha256, size_bytes</text>
+<rect x="686" y="134" width="239" height="88" rx="5" fill="#fff" stroke="#92400e" stroke-width="1.5"/>
+<rect x="686" y="134" width="239" height="25" rx="4" fill="#92400e" stroke="none" stroke-width="1.5"/>
+<text x="805.5" y="151.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">processing_jobs</text>
+<text x="696" y="176" fill="#92400e" font-size="11.9" font-weight="700" text-anchor="start">FK  paper_id, paper_version_id</text>
+<text x="696" y="192" fill="#92400e" font-size="11.9" font-weight="400" text-anchor="start">UQ  idempotency_key</text>
+<text x="696" y="208" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">status, attempts, bull_job_id</text>
+<rect x="686" y="241" width="239" height="87" rx="5" fill="#fff" stroke="#0f766e" stroke-width="1.5"/>
+<rect x="686" y="241" width="239" height="25" rx="4" fill="#0f766e" stroke="none" stroke-width="1.5"/>
+<text x="805.5" y="258.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">reading_progress  ·  reading_history</text>
+<text x="696" y="283" fill="#0f766e" font-size="11.9" font-weight="400" text-anchor="start">PK  paper_id (진행 상태, 1:1)</text>
+<text x="696" y="299" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">status, current_page, progress_percent</text>
+<text x="696" y="315" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">이력   paper_id, recorded_at (1:N)</text>
+<rect x="686" y="347" width="239" height="85" rx="5" fill="#fff" stroke="#203653" stroke-width="1.5"/>
+<rect x="686" y="347" width="239" height="25" rx="4" fill="#203653" stroke="none" stroke-width="1.5"/>
+<text x="805.5" y="364.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">research_notes  ·  paper_relations</text>
+<text x="696" y="389" fill="#203653" font-size="11.9" font-weight="700" text-anchor="start">FK  owner_id, paper_id (노트)</text>
+<text x="696" y="405" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">노트   content_markdown, version</text>
+<text x="696" y="421" fill="#203653" font-size="11.9" font-weight="400" text-anchor="start">연결   source_paper_id, target_paper_id</text>
+<rect x="686" y="443" width="239" height="51" rx="5" fill="#fff" stroke="#203653" stroke-width="1.5"/>
+<rect x="686" y="443" width="239" height="25" rx="4" fill="#203653" stroke="none" stroke-width="1.5"/>
+<text x="805.5" y="460.6" fill="#fff" font-size="13.4" font-weight="700" text-anchor="middle">audit_logs</text>
+<text x="696" y="485" fill="#203653" font-size="11.9" font-weight="700" text-anchor="start">FK  actor_id → users.id (SET NULL)</text>
+<path d="M127 108 V132" stroke="#0f766e" stroke-width="1.7" fill="none"/>
+<text x="135" y="124" fill="#0f766e" font-size="11" font-weight="400" text-anchor="start">1:1</text>
+<path d="M239 56 H303" stroke="#1d4ed8" stroke-width="1.7" fill="none"/>
+<text x="260" y="49" fill="#1d4ed8" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<path d="M239 82 H266 V432 H303 M266 276 H303" stroke="#6438aa" stroke-width="1.7" fill="none"/>
+<text x="270" y="269" fill="#6438aa" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<text x="270" y="425" fill="#6438aa" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<path d="M266 255 H239" stroke="#1d4ed8" stroke-width="1.7" fill="none"/>
+<path d="M15 261 H5 V286 H15" stroke="#1d4ed8" stroke-width="1.7" fill="none" stroke-dasharray="5 4"/>
+<path d="M445 207 V234" stroke="#6438aa" stroke-width="1.7" fill="none"/>
+<text x="453" y="224" fill="#6438aa" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<path d="M303 181 H294 V448 H303" stroke="#6438aa" stroke-width="1.7" fill="none" stroke-dasharray="5 4"/>
+<path d="M625 53 H686" stroke="#0f766e" stroke-width="1.7" fill="none"/>
+<text x="645" y="46" fill="#0f766e" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<path d="M625 70 H686" stroke="#0f766e" stroke-width="1.7" fill="none" stroke-dasharray="5 4"/>
+<path d="M625 157 H686" stroke="#92400e" stroke-width="1.7" fill="none"/>
+<text x="645" y="150" fill="#92400e" font-size="11" font-weight="400" text-anchor="start">1:N</text>
+<path d="M686 96 H643 V308 H625" stroke="#6438aa" stroke-width="1.7" fill="none" stroke-dasharray="5 4"/>
+<path d="M625 187 H667 V389 H686 M667 280 H686" stroke="#203653" stroke-width="1.7" fill="none"/>
+<text x="470" y="507" fill="#53657a" font-size="11" font-weight="400" text-anchor="middle">주요 관계만 표시   ·   실선  필수 외래 키     점선  선택 외래 키     PK  기본 키     FK  외래 키     UQ  유일 제약</text>
 </svg>
