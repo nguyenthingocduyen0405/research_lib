@@ -385,6 +385,39 @@ const normalizeForMatch = (text) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '');
 
+const MAX_QUOTE_GAPS = 2; // tables, figures or page breaks cutting through one sentence
+const MAX_GAP_CHARS = 4000;
+const MIN_QUOTE_PIECE = 15;
+
+/**
+ * True when every character of `needle` appears in `text`, in order, as one run or as a few long
+ * runs. PDF extraction can drop a table into the middle of a sentence; changed words still fail.
+ */
+function containsQuote(text, needle, from = 0, gapsLeft = MAX_QUOTE_GAPS) {
+  const window = from === 0 ? text : text.slice(from, from + MAX_GAP_CHARS + needle.length);
+  if (window.includes(needle)) return true;
+  if (gapsLeft === 0 || needle.length < MIN_QUOTE_PIECE * 2) return false;
+
+  // Longest prefix of the quote found in the text
+  let low = 0;
+  let high = needle.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (window.includes(needle.slice(0, mid))) low = mid;
+    else high = mid - 1;
+  }
+  // The inserted table may share a few first letters with the rest of the quote: back off slightly
+  for (let len = low; len >= Math.max(MIN_QUOTE_PIECE, low - 3); len -= 1) {
+    const rest = needle.slice(len);
+    if (rest.length < MIN_QUOTE_PIECE) continue;
+    const piece = needle.slice(0, len);
+    for (let at = window.indexOf(piece); at !== -1; at = window.indexOf(piece, at + 1)) {
+      if (containsQuote(text, rest, from + at + len, gapsLeft - 1)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Keep only limitations/future work whose quote really appears in the paper.
  * A list whose items were all rejected becomes null ("unknown"), so the UI never claims
@@ -395,7 +428,7 @@ export function verifyOutlookQuotes(outlook, ...sourceTexts) {
   const haystacks = sourceTexts.map(normalizeForMatch);
   const isQuoted = (quote) => {
     const needle = normalizeForMatch(quote);
-    return needle.length >= 12 && haystacks.some((text) => text.includes(needle));
+    return needle.length >= 12 && haystacks.some((text) => containsQuote(text, needle));
   };
   return Object.fromEntries(
     OUTLOOK_KEYS.map((key) => {

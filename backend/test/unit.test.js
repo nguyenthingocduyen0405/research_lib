@@ -238,6 +238,17 @@ test('U13 (Outlook Verification): keeps real quotes, drops invented ones, and se
   });
   assert.equal(verifyOutlookQuotes(parse({ limitations: [fake], futureWork: [] }), source).limitations, null);
   assert.equal(verifyOutlookQuotes(parse(undefined), source), null);
+
+  // Real case (ResNet paper): a table lands in the middle of the sentence
+  const split =
+    'The testing result of this 1202-layer network\nis worse than that of our 110-layer network, although both\ntraining data 07+12 VGG-16 73.2 70.4 Table 7. Object detection\nhave similar training error.';
+  const check = (quote) =>
+    verifyOutlookQuotes({ limitations: [{ point: 'p', quote }], futureWork: [] }, split).limitations;
+  const quote =
+    'The testing result of this 1202-layer network is worse than that of our 110-layer network, although both training data have similar training error.';
+  assert.equal(check(quote)?.length, 1);
+  assert.equal(check(quote.replace('worse', 'better')), null);
+  assert.equal(check(quote.replace('similar', 'much lower')), null);
 });
 
 test('U12 (Extractive Headings): figure labels are not headings, Conclusion is kept, and "References [ 1 ]" is stripped', () => {
