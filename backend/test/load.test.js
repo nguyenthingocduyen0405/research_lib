@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { pool } from '../src/db/pool.js';
 import { closeQueueResources } from '../src/services/queueService.js';
@@ -10,11 +11,12 @@ function percentile(sorted, p) {
 }
 
 async function runLoadTest() {
+  process.env.SEED_USER_PASSWORD = crypto.randomBytes(12).toString('hex');
   const ctx = await startTestContext({ withWorker: false, withSeed: true });
   try {
     const login = await ctx.apiFetch('/api/auth/login', {
       method: 'POST',
-      body: { email: 'alice@researchhub.dev', password: 'research1234!' },
+      body: { email: 'alice@researchhub.dev', password: process.env.SEED_USER_PASSWORD },
     });
     const token = login.json.token;
 

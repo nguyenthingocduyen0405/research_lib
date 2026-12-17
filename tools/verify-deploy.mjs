@@ -22,7 +22,10 @@ async function req(path, { method = 'GET', token, body } = {}) {
   return { status: res.status, json, contentType: res.headers.get('content-type') || '' };
 }
 
+const USER_PASSWORD = process.env.DEPLOY_USER_PASSWORD;
+
 async function main() {
+  if (!USER_PASSWORD) throw new Error('Set DEPLOY_USER_PASSWORD to the Alice/Bob test account password.');
   console.log(`=== External Deployment Verification: ${BASE} ===`);
 
   // 1. SPA root & Swagger UI & Health
@@ -49,14 +52,14 @@ async function main() {
 
   const alice = await req('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@researchhub.dev', password: 'research1234!' },
+    body: { email: 'alice@researchhub.dev', password: USER_PASSWORD },
   });
   assert.equal(alice.status, 200);
   const aliceToken = alice.json.token;
 
   const bob = await req('/api/auth/login', {
     method: 'POST',
-    body: { email: 'bob@researchhub.dev', password: 'research1234!' },
+    body: { email: 'bob@researchhub.dev', password: USER_PASSWORD },
   });
   assert.equal(bob.status, 200);
   const bobToken = bob.json.token;

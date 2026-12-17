@@ -11,7 +11,10 @@ const evidenceDir = path.join(rootDir, 'docs', 'evidence');
 const BASE_URL = process.env.E2E_BASE_URL || 'http://127.0.0.1:5173';
 const API_URL = process.env.E2E_API_URL || 'http://127.0.0.1:8000';
 
+const USER_PASSWORD = process.env.SEED_USER_PASSWORD;
+
 async function main() {
+  if (!USER_PASSWORD) throw new Error('Set SEED_USER_PASSWORD to the password used when seeding.');
   await fs.mkdir(evidenceDir, { recursive: true });
 
   // Create a temporary sample PDF file for upload E2E test
@@ -46,7 +49,7 @@ async function main() {
     await page.screenshot({ path: path.join(evidenceDir, '01-auth-login.png') });
 
     await page.fill('[data-testid="auth-email"]', 'alice@researchhub.dev');
-    await page.fill('[data-testid="auth-password"]', 'research1234!');
+    await page.fill('[data-testid="auth-password"]', USER_PASSWORD);
     await page.click('[data-testid="auth-submit"]');
     await page.waitForSelector('[data-testid="workspace"]', { timeout: 10000 });
     await page.waitForSelector('[data-testid="paper-inspector"]', { timeout: 10000 });

@@ -319,7 +319,7 @@ tests 35 | pass 35 | fail 0 | duration_ms 16367.2
 재현 스크립트 `node tools/run-e2e.mjs`로 실제 Chrome 브라우저에서 전 과정을 실행하고 촬영했습니다([`docs/evidence/e2e-output.txt`](./evidence/e2e-output.txt)).
 
 ![(1) 로그인 화면](./evidence/01-auth-login.png)
-**(1) 로그인 화면.** JWT 인증 진입 화면으로 한/영 전환과 시연 계정 입력을 지원합니다.
+**(1) 로그인 화면.** JWT 인증 진입 화면으로 한국어·영어·베트남어 전환을 지원합니다. 테스트 계정의 비밀번호는 화면과 저장소에 표시하지 않고 LMS에만 제출합니다.
 
 ![(2) 3단 학술 워크스페이스](./evidence/02-library-workspace.png)
 **(2) 3단 학술 워크스페이스.** 좌측 계층 컬렉션·태그·스토리지 바, 중앙 검색·논문 목록, 우측 메타데이터·읽기·노트·버전·인용 인스펙터로 구성됩니다.

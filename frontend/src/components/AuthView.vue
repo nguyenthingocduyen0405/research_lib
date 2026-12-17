@@ -41,12 +41,6 @@ async function submit() {
     loading.value = false;
   }
 }
-
-function fillDemo() {
-  mode.value = 'login';
-  email.value = 'alice@researchhub.dev';
-  password.value = 'research1234!';
-}
 </script>
 
 <template>
@@ -100,7 +94,7 @@ function fillDemo() {
             class="input"
             type="email"
             required
-            placeholder="alice@researchhub.dev"
+            placeholder="name@example.com"
             data-testid="auth-email"
           />
         </div>
@@ -122,23 +116,6 @@ function fillDemo() {
           {{ loading ? '...' : mode === 'login' ? t('login') : t('signup') }}
         </button>
       </form>
-
-      <div
-        style="
-          margin-top: 16px;
-          padding-top: 12px;
-          border-top: 1px solid var(--border);
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 8px;
-          font-size: 12px;
-          color: var(--text-subtle);
-        "
-      >
-        <span>{{ t('demoAccountHint') }}</span>
-        <button class="btn btn-sm" type="button" @click="fillDemo">{{ t('demoBtn') }}</button>
-      </div>
     </div>
   </div>
 </template>

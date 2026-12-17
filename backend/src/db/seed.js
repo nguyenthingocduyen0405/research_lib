@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
@@ -9,9 +10,18 @@ import { classifyVenueRank } from '../utils/venueRanking.js';
 import { uploadPdfObject, ensureBucket } from '../services/storageService.js';
 import { syncPaperAuthors } from '../services/paperService.js';
 
+// No default password is kept in the repository. Without the variable, a random one is
+// generated and printed once (it applies only to accounts created by this seed run).
+function resolveSeedPassword(variable, account) {
+  if (process.env[variable]) return process.env[variable];
+  const generated = crypto.randomBytes(9).toString('base64url');
+  console.log(`[seed] ${variable} is not set. Generated password for new ${account}: ${generated}`);
+  return generated;
+}
+
 export async function seedDatabase() {
-  const userPassword = process.env.SEED_USER_PASSWORD || 'research1234!';
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'admin1234!';
+  const userPassword = resolveSeedPassword('SEED_USER_PASSWORD', 'alice/bob@researchhub.dev');
+  const adminPassword = resolveSeedPassword('SEED_ADMIN_PASSWORD', 'admin@researchhub.dev');
   const userHash = await bcrypt.hash(userPassword, 10);
   const adminHash = await bcrypt.hash(adminPassword, 10);
 

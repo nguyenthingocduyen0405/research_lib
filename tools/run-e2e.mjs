@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,6 +47,8 @@ async function runCmd(cmd, args, cwd) {
 }
 
 async function main() {
+  // The seed step and the browser test share this one-time password
+  process.env.SEED_USER_PASSWORD ||= crypto.randomBytes(12).toString('hex');
   console.log('[runner] Resetting and seeding database...');
   await runCmd(process.execPath, ['src/db/reset.js'], path.join(rootDir, 'backend'));
 

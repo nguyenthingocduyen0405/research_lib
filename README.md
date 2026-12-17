@@ -62,10 +62,12 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-**Seeded Demo Accounts** (development defaults — override via `SEED_USER_PASSWORD` / `SEED_ADMIN_PASSWORD` in production):
-- Researcher (Alice): `alice@researchhub.dev` / `research1234!`
-- Researcher (Bob, for cross-user isolation check): `bob@researchhub.dev` / `research1234!`
-- Administrator: `admin@researchhub.dev` / `admin1234!`
+**Seeded Demo Accounts** — no password is stored in this repository. Set `SEED_USER_PASSWORD` and `SEED_ADMIN_PASSWORD` in `backend/.env` before `npm run db:reset`; if they are empty, random passwords are generated and printed once in the terminal.
+- Researcher (Alice): `alice@researchhub.dev` (`SEED_USER_PASSWORD`)
+- Researcher (Bob, for cross-user isolation check): `bob@researchhub.dev` (`SEED_USER_PASSWORD`)
+- Administrator: `admin@researchhub.dev` (`SEED_ADMIN_PASSWORD`)
+
+Test account passwords for the deployed service are provided only in the LMS submission.
 
 ## Full Stack Deployment (Docker Compose / JCloud)
 

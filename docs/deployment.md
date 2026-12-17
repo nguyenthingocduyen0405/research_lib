@@ -52,7 +52,7 @@ docker compose up -d --build
 # 3. Run database schema migration (and optionally seed demo data)
 docker compose exec backend npm run db:migrate
 # Optional for demo:
-# docker compose exec backend npm run db:seed
+# docker compose exec -e SEED_USER_PASSWORD=... -e SEED_ADMIN_PASSWORD=... backend npm run db:seed
 
 # 4. Verify health from outside container
 curl http://127.0.0.1:8080/api/health
