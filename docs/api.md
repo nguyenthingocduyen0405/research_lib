@@ -52,6 +52,8 @@ All non-2xx responses use a single predictable JSON shape:
 | `POST` | `/api/papers/:id/versions` | Owner | Upload a new PDF version (monotonic `version_number`) |
 | `POST` | `/api/papers/:id/retry` | Owner | Retry `FAILED` background job (`FAILED -> PENDING`) |
 | `POST` | `/api/papers/:id/enrich` | Owner | Auto-fetch academic metrics (OpenAlex citation count, 2yr mean citedness) & CORE venue rank |
+| `GET` | `/api/papers/:id/summary?lang=ko` | Owner | Saved AI summary (`ko`/`en`/`vi`), limitations, future work and daily quota; never calls the AI |
+| `POST` | `/api/papers/:id/summary`, `/summary/stream` | Owner | Generate a summary (`{ language, force }`); `/stream` sends SSE `partial`, `done` and `error` events |
 | `GET` | `/api/papers/:id/pdf` | Owner | Stream PDF inline for PDF.js viewer (`?versionId=...`) |
 | `GET` | `/api/papers/:id/download` | Owner | Download PDF as attachment |
 | `DELETE` | `/api/papers/:id` | Owner | Soft-delete paper (moves to Trash, cancels active jobs) |

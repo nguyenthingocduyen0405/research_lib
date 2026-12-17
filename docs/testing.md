@@ -1,13 +1,15 @@
 # ResearchHub Testing & Verification Report
 
-All automated tests were executed against **real PostgreSQL 16, Redis 7, and MinIO** containers (and real Chromium/Chrome via Playwright). No test results were mocked or fabricated.
+All automated tests were executed against **real PostgreSQL 16, Redis 7, and MinIO** containers (and real Chromium/Chrome via Playwright). The two AI tests (T12, T13) use a local mock Gemini server to reproduce failures; real AI output was checked separately in the browser.
 
 - Raw backend test output: [`docs/evidence/test-output.txt`](./evidence/test-output.txt)
 - Raw load test output: [`docs/evidence/load-test-output.txt`](./evidence/load-test-output.txt)
 - Raw Playwright E2E output: [`docs/evidence/e2e-output.txt`](./evidence/e2e-output.txt)
 - Browser screenshots: [`docs/evidence/01-auth-login.png`](./evidence/01-auth-login.png) through [`10-swagger-api-docs.png`](./evidence/10-swagger-api-docs.png)
 
-## 1. Unit, Integration & Concurrency Tests (26 / 26 PASS)
+## 1. Unit, Integration & Concurrency Tests (34 / 34 PASS)
+
+> The runner also counts the load-test file, so the raw output shows 35. Tests reset the configured database and bucket: use separate test resources.
 
 Execution command:
 ```bash
@@ -25,6 +27,8 @@ npm test
 | **U5** | R4 / Worker | Generated 2-page sample PDF | `extractPdfContent(buffer)` via `pdfjs-dist` (`isEvalSupported: false`) | `pageCount=2`, extracted text, embedded title & authors | `pageCount=2`, text & metadata matched (74.3ms) | **PASS** |
 | **U6** | Metrics / CORE | None | `classifyVenueRank()` across CORE A*/A/B/C venues, preprints, and unknown names | Accurate `A*`/`A`/`B`/`C` ranks; preprints & unknowns return `null` (never fabricated) | All known venues matched; arXiv/unknown returned `null` | **PASS** |
 | **U7** | Metrics / ID | Sample PDF header text & titles | `extractIdentifiersFromText()` + `computeTitleSimilarity()` | Extracts canonical DOI & arXiv ID; blocks unrelated title matches | Extracted `10.1145/3600006.3613165` & `2309.06180`; false title score `< 0.3` | **PASS** |
+| **U8-U12** | AI summary | Noisy, Korean and partial inputs | Text cleanup, JSON parsing, heading detection | References/noise removed, incomplete JSON handled, real headings kept | As expected | **PASS** |
+| **U13** | AI trust | Real, invented and altered quotes | `verifyOutlookQuotes()` | Only quotes found in the paper are kept | As expected | **PASS** |
 | **T1** | Auth | Clean DB, live PG/Redis/MinIO | `/api/health`, duplicate signup, bad password login, profile PATCH | `200 ok`, `409 DUPLICATE_EMAIL`, `401 INVALID_CREDENTIALS`, `200` updated | All responses matched exact status & error codes | **PASS** |
 | **T2** | R2 | Alice owns paper; Bob is USER; Admin is ADMIN | Unauthenticated GET; Bob GET/PATCH/DELETE/Note on Alice's paper; USER vs ADMIN on `/api/admin/overview` | `401 UNAUTHENTICATED`, `403 FORBIDDEN` for Bob & non-admin, `200` for Admin | Exact status & `FORBIDDEN` enforced on every route | **PASS** |
 | **T3** | R1 | Alice owns paper with DOI & arXiv ID | Alice re-adds same DOI / arXiv (`v3`); Bob adds same DOI / arXiv | Alice gets `409 DUPLICATE_PAPER`; Bob gets `201` | Alice blocked (`409`), Bob succeeded (`201`) | **PASS** |
@@ -36,6 +40,8 @@ npm test
 | **T9** | R9 / R3 | `READY` paper with body token `UniqueTrashSearchTerm999` | Soft-delete → search → trash list → restore → search → permanent delete | Excluded from search when deleted; restored cleanly; permanent delete deletes MinIO object & reclaims quota | Search=0 when trashed, restored=1, MinIO `HeadObject=false`, `used_bytes` returned to exact baseline | **PASS** |
 | **T10** | R10 | `READY` v1 paper | Call `/retry` on `READY`; upload v2 PDF; update reading progress; export citations; fetch dashboard | Retry rejected (`409 INVALID_STATE_TRANSITION`); v2 becomes `versionNumber=2` & `READY`; reading history & dashboard updated | All assertions passed (`versionNumber=2`, `progressPercent=100`, BibTeX/RIS valid) | **PASS** |
 | **T11** | Metrics / R2 / Resilience | Local mock OpenAlex server + live worker | Upload PDF with DOI in text → auto-enrich; manual `/enrich` (owner vs Bob R2); filter `venueRank=A*` & sort `citations_desc`/`impact_desc`; simulate OpenAlex `503` outage | Auto-enriches `citationCount`, `venueIf2yr`, `venueRank='A*'`; Bob gets `403`; filtering/sorting exact; `503` outage still reaches `READY` with `null` metrics | All assertions passed (`citationCount=420`, `venueIf2yr=9.45`, `venueRank='A*'`, Bob `403`, offline PDF `READY`) | **PASS** |
+| **T12** | AI summary / R2 | Mock Gemini server | Generate, re-read, concurrent requests, Bob access, `429`, daily limit | Cache reuse, one upstream call, Bob `403`, fallback model, extractive outline | As expected | **PASS** |
+| **T13** | AI failures | Mock Gemini server | Truncated output, invalid key, dropped stream | Completed sections kept, auth error reported, retry succeeds | As expected | **PASS** |
 | **C1** | R1 (Scen. #1) | Clean user library | Two simultaneous `POST /api/papers/upload` with identical PDF bytes (`Promise.all`) | Exactly one `201`, one `409 DUPLICATE_PAPER`, 1 DB row, quota charged once | Statuses `[201, 409]`, `DUPLICATE_PAPER`, `cnt=1`, exact quota | **PASS** |
 | **C2** | R3 (Scen. #2) | Quota set to `used + 1.5 * fileSize` | Two simultaneous uploads of distinct PDFs (`Promise.all`) | Serialized via `storage_quotas FOR UPDATE`: one `201`, one `409 QUOTA_EXCEEDED`, `used <= quota` | Statuses `[201, 409]`, `QUOTA_EXCEEDED`, `used <= quota` | **PASS** |
 | **C3** | R6 (Scen. #3) | Research note at `version=1` | Two simultaneous PATCH edits with `version=1` (`Promise.all`) | Exactly one `200 (v2)`, one `409 VERSION_CONFLICT` with `currentVersion=2` | Statuses `[200, 409]`, `VERSION_CONFLICT`, `currentVersion=2` | **PASS** |
@@ -53,9 +59,9 @@ Execution command: `cd backend && npm run test:load`
 - **Result**:
   - Total requests: `200`
   - Failures: `0` (**0.00% error rate**)
-  - Elapsed time: `0.97 s`
-  - Throughput: **`205.5 req/s`**
-  - Latency: **`p50 = 81.1 ms`**, **`p95 = 231.6 ms`**, **`p99 = 262.1 ms`**
+  - Elapsed time: `0.68 s`
+  - Throughput: **`294.4 req/s`**
+  - Latency: **`p50 = 59.1 ms`**, **`p95 = 154.1 ms`**, **`p99 = 175.5 ms`**
 
 ## 3. End-to-End Browser Verification with Playwright (10 / 10 PASS)
 

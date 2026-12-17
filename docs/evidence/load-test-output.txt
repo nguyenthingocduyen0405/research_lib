@@ -1,12 +1,16 @@
+
+> researchhub-backend@1.0.0 test:load
+> node test/load.test.js
+
 === ResearchHub Basic Load Test Result ===
 {
   "totalRequests": 200,
   "concurrency": 20,
   "failures": 0,
   "errorRatePercent": 0,
-  "elapsedSec": 0.97,
-  "throughputReqPerSec": 205.5,
-  "p50Ms": 81.1,
-  "p95Ms": 231.6,
-  "p99Ms": 262.1
+  "elapsedSec": 0.68,
+  "throughputReqPerSec": 294.4,
+  "p50Ms": 59.1,
+  "p95Ms": 154.1,
+  "p99Ms": 175.5
 }

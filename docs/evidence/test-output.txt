@@ -1,37 +1,92 @@
-✔ C1 (Scenario #1, R1): Two simultaneous uploads of the same PDF produce exactly 1 paper and 1 409 DUPLICATE_PAPER (1195.4439ms)
-✔ C2 (Scenario #2, R3): Two simultaneous uploads exceeding quota serialize via FOR UPDATE so quota is never exceeded (249.9151ms)
-✔ C3 (Scenario #3, R6): Two devices concurrently editing the same research note cannot overwrite each other (113.8764ms)
-✔ C4 (Scenario #4, R9): Soft-deleting a paper while worker is processing aborts promotion to READY (904.6924ms)
-✔ C5 (Scenario #5): Fault injection after MinIO write triggers compensation AND reconciler cleans hard-crash orphans (388.7107ms)
-✔ C6 (Scenario #6, R7): Worker retry after transient failure succeeds and duplicate execution is strictly idempotent (1253.6949ms)
-✔ C7 (Scenario #7, R8): Concurrent opposite collection reparenting (A->B and B->A) prevents cycle without deadlock (76.1899ms)
-✔ C8 (Outbox Recovery): Crash after DB PENDING commit before Redis enqueue is recovered by Transactional Outbox Relay (246.7873ms)
-✔ T1 (Auth): Health check, duplicate email, invalid login, and profile update (1268.2166ms)
-✔ T2 (R2 Authorization): Strict per-user isolation and ADMIN role check (168.8476ms)
-✔ T3 (R1 Duplicate Detection): Blocks duplicate DOI, arXiv ID, and PDF SHA-256 within same user but allows across users (121.5273ms)
-✔ T4 (R4 File Validation): Rejects disguised non-PDF files (11.284ms)
-✔ T5 (R5 + Worker + PostgreSQL FTS): Upload PDF -> Worker extracts full text & verifies MinIO -> READY -> Search matches body text (413.9977ms)
-✔ T6 (R5 DB Constraint): Database blocks setting READY without verified PDF (33.616ms)
-✔ T7 (R6 Optimistic Locking): Stale version edits on papers and notes are rejected with 409 VERSION_CONFLICT (171.921ms)
-✔ T8 (R8 Collection Hierarchy): Prevents direct self-parent and indirect descendant cycles (79.8317ms)
-✔ T9 (R9 Soft Delete, Restore & Permanent Delete Quota Reclamation) (388.2843ms)
-✔ T10 (R10 Versions, State Transitions, Reading Progress, Relations, Citations, Dashboard) (594.7204ms)
-✔ T11 (Auto Metrics Enrichment + Filtering/Sorting + Graceful Degradation): Worker auto-enriches from OpenAlex/CORE, filters by venueRank, sorts by citations/impact, enforces R2, and degrades safely on API outage (679.167ms)
-✔ T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight dedup, fallback model, circuit breaker, daily limit, and R2 ownership (1056.5121ms)
-✔ U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files (1.2485ms)
-✔ U2 (R1): DOI and arXiv ID normalization strips prefixes, case, and version suffix (0.3593ms)
-✔ U3 (R10): Processing state machine enforces allowed transitions and rejects illegal shortcuts (0.7958ms)
-✔ U4: Citation exporters generate valid BibTeX and RIS without fabricating missing fields (0.5838ms)
-✔ U5: PDF extractor safely extracts pages, text, and embedded metadata via pdfjs-dist (74.902ms)
-✔ U6: CORE venue rank classifier accurately ranks known venues and returns null for preprints/unknowns (4.5799ms)
-✔ U7: Identifier extractor parses DOI/arXiv from PDF body and title similarity guards false matches (1.2131ms)
-✔ U8 (Summary Token Protection): Strips trailing References and enforces head+tail maxChars budget (0.4489ms)
-✔ U9 (Summary Parser & Fallback): Parses strict Gemini JSON and extracts deterministic sections without LLM (1.0292ms)
-ℹ tests 29
+
+> researchhub-backend@1.0.0 test
+> node --test --test-concurrency=1 test/*.test.js
+
+[worker] Job process-paper-1-v1 completed: {"status":"READY","paperId":1,"paperVersionId":1,"pageCount":1}
+✔ C1 (Scenario #1, R1): Two simultaneous uploads of the same PDF produce exactly 1 paper and 1 409 DUPLICATE_PAPER (956.5986ms)
+[worker] Job process-paper-3-v2 completed: {"status":"READY","paperId":3,"paperVersionId":2,"pageCount":1}
+✔ C2 (Scenario #2, R3): Two simultaneous uploads exceeding quota serialize via FOR UPDATE so quota is never exceeded (273.4203ms)
+✔ C3 (Scenario #3, R6): Two devices concurrently editing the same research note cannot overwrite each other (65.0333ms)
+[worker] Job process-paper-5-v3 completed: {"status":"CANCELED","reason":"DELETED_DURING_PROCESSING"}
+✔ C4 (Scenario #4, R9): Soft-deleting a paper while worker is processing aborts promotion to READY (879.9167ms)
+[api] Unhandled error: Error: FAULT_INJECT: Simulated crash after MinIO PutObject before DB PENDING commit.
+    at Module.uploadPaperPdf (file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/services/paperService.js:623:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/routes/paperRoutes.js:69:21
+[worker] Job process-paper-7-v5 completed: {"status":"READY","paperId":7,"paperVersionId":5,"pageCount":1}
+[api] Unhandled error: Error: FAULT_INJECT: Simulated hard crash leaving uncompensated orphan.
+    at Module.uploadPaperPdf (file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/services/paperService.js:626:25)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/routes/paperRoutes.js:69:21 {
+  skipCompensation: true
+}
+✔ C5 (Scenario #5): Fault injection after MinIO write triggers compensation AND reconciler cleans hard-crash orphans (356.8337ms)
+[worker] Job process-paper-9-v7 failed (attempt 1): FAULT_INJECT: Simulated worker crash before DB commit on attempt 1.
+[worker] Job process-paper-9-v7 completed: {"status":"READY","paperId":9,"paperVersionId":7,"pageCount":1}
+✔ C6 (Scenario #6, R7): Worker retry after transient failure succeeds and duplicate execution is strictly idempotent (1227.4311ms)
+✔ C7 (Scenario #7, R8): Concurrent opposite collection reparenting (A->B and B->A) prevents cycle without deadlock (55.1543ms)
+[api] Unhandled error: Error: FAULT_INJECT: Simulated crash after DB PENDING commit before Redis BullMQ enqueue.
+    at Module.uploadPaperPdf (file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/services/paperService.js:688:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///D:/dn160/C/Duyen/2026%203%ED%95%99%EB%85%84%202%ED%95%99%EA%B8%B0/web%20%EC%84%A4%EA%B3%84/research_lib/backend/src/routes/paperRoutes.js:69:21
+[worker] Job process-paper-10-v8 completed: {"status":"READY","paperId":10,"paperVersionId":8,"pageCount":1}
+✔ C8 (Outbox Recovery): Crash after DB PENDING commit before Redis enqueue is recovered by Transactional Outbox Relay (218.6173ms)
+✔ T1 (Auth): Health check, duplicate email, invalid login, and profile update (1231.8435ms)
+✔ T2 (R2 Authorization): Strict per-user isolation and ADMIN role check (119.8315ms)
+✔ T3 (R1 Duplicate Detection): Blocks duplicate DOI, arXiv ID, and PDF SHA-256 within same user but allows across users (89.0277ms)
+✔ T4 (R4 File Validation): Rejects disguised non-PDF files (13.3688ms)
+[worker] Job process-paper-6-v1 completed: {"status":"READY","paperId":6,"paperVersionId":1,"pageCount":2}
+✔ T5 (R5 + Worker + PostgreSQL FTS): Upload PDF -> Worker extracts full text & verifies MinIO -> READY -> Search matches body text (364.8681ms)
+✔ T6 (R5 DB Constraint): Database blocks setting READY without verified PDF (31.3273ms)
+✔ T7 (R6 Optimistic Locking): Stale version edits on papers and notes are rejected with 409 VERSION_CONFLICT (95.4009ms)
+✔ T8 (R8 Collection Hierarchy): Prevents direct self-parent and indirect descendant cycles (68.7789ms)
+[worker] Job process-paper-10-v2 completed: {"status":"READY","paperId":10,"paperVersionId":2,"pageCount":1}
+✔ T9 (R9 Soft Delete, Restore & Permanent Delete Quota Reclamation) (355.4703ms)
+[worker] Job process-paper-11-v3 completed: {"status":"READY","paperId":11,"paperVersionId":3,"pageCount":1}
+[worker] Job process-paper-11-v4 completed: {"status":"READY","paperId":11,"paperVersionId":4,"pageCount":2}
+✔ T10 (R10 Versions, State Transitions, Reading Progress, Relations, Citations, Dashboard) (561.6393ms)
+[worker] Job process-paper-12-v5 completed: {"status":"READY","paperId":12,"paperVersionId":5,"pageCount":2}
+[worker] Job process-paper-14-v6 completed: {"status":"READY","paperId":14,"paperVersionId":6,"pageCount":1}
+✔ T11 (Auto Metrics Enrichment + Filtering/Sorting + Graceful Degradation): Worker auto-enriches from OpenAlex/CORE, filters by venueRank, sorts by citations/impact, enforces R2, and degrades safely on API outage (611.3471ms)
+[worker] Job process-paper-15-v7 completed: {"status":"READY","paperId":15,"paperVersionId":7,"pageCount":2}
+[summary] gemini-3.5-flash-lite failed (QUOTA_EXHAUSTED): Gemini API (gemini-3.5-flash-lite) error 429: Quota exceeded for model gemini-3.5-flash-lite
+[summary] gemini-3.5-flash-lite failed (QUOTA_EXHAUSTED): Gemini API (gemini-3.5-flash-lite) error 429: Quota exceeded for model gemini-3.5-flash-lite
+[summary] gemini-3.6-flash failed (QUOTA_EXHAUSTED): Gemini API (gemini-3.6-flash) error 429: Quota exceeded for model gemini-3.6-flash
+✔ T12 (Gemini Section Summary + Token Protection): Cache hit, single-flight dedup, fallback model, circuit breaker, daily limit, and R2 ownership (1296.5734ms)
+[worker] Job process-paper-16-v8 completed: {"status":"READY","paperId":16,"paperVersionId":8,"pageCount":1}
+[summary] gemini-3.6-flash failed (AUTH_ERROR): Gemini API (gemini-3.6-flash) error 400: API key not valid. Please pass a valid API key.
+✔ T13 (Gemini Failure Modes): truncated output is salvaged, invalid key is reported as auth error, dropped streams are retried (1566.8315ms)
+=== ResearchHub Basic Load Test Result ===
+{
+  "totalRequests": 200,
+  "concurrency": 20,
+  "failures": 0,
+  "errorRatePercent": 0,
+  "elapsedSec": 0.62,
+  "throughputReqPerSec": 324.1,
+  "p50Ms": 49.9,
+  "p95Ms": 152.5,
+  "p99Ms": 180.9
+}
+✔ test\load.test.js (2902.4696ms)
+✔ U1 (R4): PDF validation accepts valid PDF and rejects fake/truncated files (1.3351ms)
+✔ U2 (R1): DOI and arXiv ID normalization strips prefixes, case, and version suffix (0.3304ms)
+✔ U3 (R10): Processing state machine enforces allowed transitions and rejects illegal shortcuts (0.5641ms)
+✔ U4: Citation exporters generate valid BibTeX and RIS without fabricating missing fields (0.5767ms)
+✔ U5: PDF extractor safely extracts pages, text, and embedded metadata via pdfjs-dist (71.6542ms)
+✔ U6: CORE venue rank classifier accurately ranks known venues and returns null for preprints/unknowns (4.2649ms)
+✔ U7: Identifier extractor parses DOI/arXiv from PDF body and title similarity guards false matches (1.8396ms)
+✔ U8 (Summary Token Protection): Strips repeated headers/footers, numeric table noise, References, and enforces maxChars budget (2.0866ms)
+✔ U13 (Outlook Verification): keeps real quotes, drops invented ones, and separates "none" from "unknown" (1.2347ms)
+✔ U12 (Extractive Headings): figure labels are not headings, Conclusion is kept, and "References [ 1 ]" is stripped (0.9722ms)
+✔ U11 (Korean References): strips inline Korean references heading without cutting body text (0.4305ms)
+✔ U10 (SSE Incremental JSON Parser): Safely emits overview and completed sections from partial JSON streams (0.3409ms)
+✔ U9 (Summary Parser & Fallback): Parses strict Gemini JSON and extracts deterministic sections without LLM (0.3505ms)
+ℹ tests 35
 ℹ suites 0
-ℹ pass 29
+ℹ pass 35
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 12582.1381
+ℹ duration_ms 16367.1734

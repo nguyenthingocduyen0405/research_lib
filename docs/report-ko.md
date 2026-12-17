@@ -8,12 +8,12 @@
 | **학번** | 202410034 |
 | **이름** | 승연 |
 | **진행 형태** | 개인 |
-| **사용 기술** | Vue 3, TypeScript, Vite, Node.js, Express 5, PostgreSQL 16, MinIO, Redis 7, BullMQ, PDF.js, Docker Compose, nginx |
+| **사용 기술** | Vue 3, TypeScript, Vite, Node.js, Express 5, PostgreSQL 16, MinIO, Redis 7, BullMQ, PDF.js, Docker Compose, nginx, Google Gemini API |
 | **GitHub** | `github.com/nguyenthingocduyen0405/research_lib` |
 | **커밋 SHA** | LMS 제출란에 기재 (이 보고서를 포함한 최종 커밋) |
 | **배포 주소** | `http://s.jedutools.io:23104` (JCloud, Ubuntu 24.04) |
 | **API 문서** | `/api-docs` (OpenAPI 3.0 Swagger UI) |
-| **작성일** | 2026년 12월 15일 |
+| **작성일** | 2026년 12월 15일 (최종 수정 12월 17일) |
 
 ---
 
@@ -28,7 +28,7 @@
 | 역할 | 할 수 있는 일 |
 |---|---|
 | **비로그인** | 회원가입, 로그인, 헬스 체크(`/api/health`), OpenAPI 문서(`/api-docs`) 조회 |
-| **일반 연구자 (`USER`)** | 본인 전용 논문 라이브러리 전체 기능: PDF 단일/다중 업로드, DOI(Crossref)·arXiv 메타데이터 가져오기, 브라우저 내 PDF.js 열람 및 다운로드, 메타데이터 편집, 다중 버전 관리(`v1, v2...`), 소프트 삭제·휴지통 복원·영구 삭제, 계층 컬렉션/태그/즐겨찾기, 읽기 상태(`UNREAD/READING/COMPLETED`)·페이지·이력 추적, 구조화 8필드 + Markdown 연구 노트, 연관 논문 연결, BibTeX/RIS 단일·일괄 내보내기, 대시보드. **타인의 비공개 자료에는 절대 접근 불가(403 FORBIDDEN).** |
+| **일반 연구자 (`USER`)** | 본인 전용 논문 라이브러리 전체 기능: PDF 단일/다중 업로드, DOI(Crossref)·arXiv 메타데이터 가져오기, 브라우저 내 PDF.js 열람 및 다운로드, 메타데이터 편집, 다중 버전 관리(`v1, v2...`), 소프트 삭제·휴지통 복원·영구 삭제, 계층 컬렉션/태그/즐겨찾기, 읽기 상태(`UNREAD/READING/COMPLETED`)·페이지·이력 추적, 구조화 8필드 + Markdown 연구 노트, AI 목차별 요약(한국어·영어·베트남어), 연관 논문 연결, BibTeX/RIS 단일·일괄 내보내기, 대시보드. **타인의 비공개 자료에는 절대 접근 불가(403 FORBIDDEN).** |
 | **관리자 (`ADMIN`)** | 시스템 전체 현황 조회(`/api/admin/overview`), 감사 로그 조회(`/api/admin/audit-logs`), PostgreSQL↔MinIO↔Redis 고아 파일·미등록 작업·쿼터 정합성 조정(`/api/admin/reconcile`). |
 
 > **설계상 중요한 점.** 권한 검사는 역할(`USER`/`ADMIN`)만으로 끝나지 않습니다. 모든 논문·컬렉션·태그·노트·연관관계·PDF 스트림 API는 요청자 ID와 대상 데이터의 `owner_id` 일치 여부를 서버에서 매번 검증합니다(규칙 R2).
@@ -37,13 +37,14 @@
 - **인증·보안**: bcrypt(cost 10) 비밀번호 해시, JWT 발급 및 검증, helmet 보안 헤더, rate limiting, DOMPurify 기반 Markdown XSS 방어, PDF 내부 JavaScript 실행 차단(`isEvalSupported: false`)
 - **논문 및 PDF 관리**: 단일/다중 PDF 업로드, Crossref(DOI) 및 arXiv 공식 API 메타데이터 조회(추출 불가 시 임의 생성 금지), 브라우저 내장 PDF.js 뷰어 및 다운로드, 버전 히스토리 관리, 휴지통(소프트 삭제·복원·영구 삭제 및 용량 회수)
 - **비동기 PDF 파이프라인 및 학술 지표 자동 보강**: Redis 7 + BullMQ 백그라운드 워커가 MinIO 객체 존재·SHA-256 무결성 검증, `pdfjs-dist` 기반 페이지 수·본문 텍스트·실제 메타데이터 추출, PostgreSQL `tsvector` + GIN 전문 검색 인덱스 자동 갱신을 수행하며, 본문에서 추출한 DOI/arXiv ID 및 제목을 바탕으로 **OpenAlex 무료 공개 API**(실제 인용 수, 2년 평균 인용 `2yr_mean_citedness`)와 **CORE 학회/저널 등급(`A* / A / B / C`)** 을 자동 분류·저장합니다(미일치 시 임의 지표 생성 금지, 외부 API 장애 시에도 PDF 처리는 정상 `READY` 완료).
+- **AI 목차별 요약**: PDF 원문 옆에 논문의 목차별 핵심 내용을 사용자가 선택한 언어로 실시간 표시합니다. 저자가 직접 밝힌 **한계점과 향후 연구**는 원문 인용문과 함께 따로 정리하며, 서버가 인용문이 실제 논문에 있는지 확인한 항목만 보여 줍니다. 요약은 DB에 저장해 다시 열 때 AI를 호출하지 않고, AI를 사용할 수 없을 때는 원문에서 추출한 목차 개요로 대체합니다.
 - **동시성 및 분산 정합성 제어**: 부분 유일 인덱스(R1), `storage_quotas FOR UPDATE` 행 잠금(R3), 낙관적 잠금 `version`(R6), 결정적 `jobId` 멱등성(R7), 고정 순서 잠금 + `WITH RECURSIVE` 순환 방지(R8), Two-Phase State + 보상(Compensation) + **Transactional Outbox Relay** + 사후 정합성 조정(Reconciliation)
-- **검증 체계**: 실제 PostgreSQL 16 + Redis 7 + MinIO 연동 자동 테스트 **26건**(단위 7 + 통합 11 + 동시성/장애 주입/Outbox 복구 8), 기본 부하 테스트(200 req / concurrency 20), 실제 Chrome Playwright E2E 10건 및 화면 캡처
+- **검증 체계**: 실제 PostgreSQL 16 + Redis 7 + MinIO 연동 자동 테스트 **34건**(단위 13 + 통합 13 + 동시성/장애 주입/Outbox 복구 8), 기본 부하 테스트(200 req / concurrency 20), 실제 Chrome Playwright E2E 10건 및 화면 캡처
 
 ### 이번 버전에서 구현하지 않은 기능과 이유
 | 기능 | 제외한 이유 |
 |---|---|
-| AI 논문 요약 / Semantic Search / 자동 한계점 추출 | 1차 버전에서는 핵심 웹서비스의 업무 규칙·동시성·백그라운드 파이프라인 완성도에 집중했습니다. 대신 `papers.full_text`, `paper_versions.extracted_text`, `paper_relations` 및 BullMQ 큐 구조로 향후 `pgvector`·로컬 LLM 워커를 바로 확장할 수 있게 설계했습니다. |
+| Semantic Search / 인용 그래프 시각화 | 핵심 업무 규칙·동시성·백그라운드 파이프라인과 AI 요약의 안정성에 집중했습니다. `papers.full_text`와 `paper_relations`를 이미 저장하므로 향후 `pgvector` 등으로 확장할 수 있습니다. |
 | 스캔 이미지 PDF OCR | 텍스트 레이어가 포함된 학술 PDF를 우선 지원합니다. 스캔 문서 OCR은 별도 워커 큐로 확장 가능합니다. |
 | 관리자 전용 웹 화면 | 관리자 기능은 RBAC이 적용된 REST API로 구현·검증했으며, 화면은 연구자 워크스페이스 완성도에 집중했습니다. |
 | 서버측 JWT 강제 무효화(블랙리스트) | 로그아웃 시 브라우저 토큰 삭제 및 감사 로그 기록 방식으로 구현했으며, 운영 확장 과제로 남겼습니다. |
@@ -62,11 +63,12 @@
 |---|---|---|
 | 사용자 화면 | Vue 3, TypeScript, Vite, PDF.js | 3단 학술 워크스페이스, PDF 뷰어, 낙관적 잠금 충돌 안내, 동일 출처 `/api` 호출 |
 | 리버스 프록시 | nginx 1.27 | 빌드된 SPA 제공 및 `/api`, `/api-docs` 요청을 Express로 전달 (CORS 의존 제거) |
-| API 서버 | Node.js, Express 5 | 인증·소유권·업무 규칙 R1~R10 검증, 트랜잭션·잠금 제어, OpenAPI 3.0 문서 제공 |
+| API 서버 | Node.js, Express 5 | 인증·소유권·업무 규칙 R1~R10 검증, 트랜잭션·잠금 제어, OpenAPI 3.0 문서 제공, AI 요약 스트리밍(SSE) |
 | 백그라운드 워커 | Node.js, BullMQ, `pdfjs-dist` | 비동기 MinIO 무결성 검증, PDF 텍스트 추출, FTS 인덱싱, Outbox Relay(30초)·Reconciler(15분) |
 | 데이터베이스 | PostgreSQL 16 | 정규화 스키마, 제약조건·부분 유일 인덱스, 행 잠금, `tsvector` GIN 전문 검색, 감사 로그 |
 | 오브젝트 스토리지 | MinIO (S3 호환) | 버전별 PDF 바이너리 저장 (`users/{uid}/papers/{pid}/v{n}/{uuid}.pdf`) |
 | 작업 큐 | Redis 7 + BullMQ | 결정적 `jobId` 중복 방지, 지수 백오프 재시도(최대 3회), stalled job 감지 |
+| 외부 AI | Google Gemini API | 논문 본문의 목차별 요약 생성. API 키는 서버 환경 변수에만 두고 브라우저에는 전달하지 않음 |
 
 ### 상태 전이도
 문서 처리 상태(`papers.processing_status`)와 사용자의 읽기 상태(`reading_progress.status`)를 완전히 분리했습니다.
@@ -103,12 +105,13 @@
 | 실패 작업 재시도 | 소유자 | `processing_status === 'FAILED'` | `FORBIDDEN`, `INVALID_STATE_TRANSITION` |
 | 소프트 삭제 / 복원 | 소유자 | 삭제 시 활성 논문, 복원 시 휴지통 논문이며 활성 논문과 R1 중복 없음 | `INVALID_STATE_TRANSITION`, `DUPLICATE_PAPER` |
 | PDF 열람·다운로드 | 소유자 | `owner_id` 일치, 첨부 버전 및 MinIO 객체 존재 | `FORBIDDEN`, `NOT_FOUND` |
+| AI 요약 생성 | 소유자 | `owner_id` 일치, 휴지통이 아닌 논문, 추출된 본문 또는 초록 존재, 일일 한도(20회 / 30만 토큰) 이내 | `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`. 한도 초과 시 거절 대신 원문 추출 개요와 안내 표시 |
 | 정합성 조정·감사 로그 | 관리자 (`ADMIN`) | `role === 'ADMIN'` | `FORBIDDEN` |
 
-### 데이터 모델 (ERD — 17개 정규화 테이블)
+### 데이터 모델 (ERD — 핵심 17개 테이블 + AI 요약 2개 테이블)
 
 ![도식 3. ResearchHub 데이터 모델 ERD](./diagrams/erd.svg)
-*도식 3. ERD. 실선은 필수 관계(`NOT NULL`), 점선은 선택 관계(`NULL` 허용)입니다. 업무 규칙 R1(활성 논문 부분 유일 인덱스 3종), R3(`used_bytes <= quota_bytes`), R5(`READY` 시 `pdf_verified = TRUE` 강제), R6(`version`), R7(`idempotency_key UNIQUE`), R8(`parent_id <> id`)을 데이터베이스 제약으로 직접 뒷받침했습니다.*
+*도식 3. ERD. 실선은 필수 관계(`NOT NULL`), 점선은 선택 관계(`NULL` 허용)입니다. 업무 규칙 R1(활성 논문 부분 유일 인덱스 3종), R3(`used_bytes <= quota_bytes`), R5(`READY` 시 `pdf_verified = TRUE` 강제), R6(`version`), R7(`idempotency_key UNIQUE`), R8(`parent_id <> id`)을 데이터베이스 제약으로 직접 뒷받침했습니다. 이후 추가한 AI 요약용 `paper_summaries`, `llm_usage_logs`는 도식에 없으며 아래 표에 정리했습니다.*
 
 | 테이블 | 주요 칼럼 | 핵심 제약 및 인덱스 |
 |---|---|---|
@@ -124,6 +127,8 @@
 | `research_notes` | `id, paper_id, title, content_markdown, 8개 구조화 필드, version` | `version` 기반 낙관적 잠금(R6) |
 | `paper_relations` | `id, owner_id, source_paper_id, target_paper_id, relation_type, reason` | `CHECK (source <> target)`, `UNIQUE (owner, source, target)` |
 | `processing_jobs` | `id, paper_id, paper_version_id, idempotency_key, bull_job_id, status, attempts` | `idempotency_key UNIQUE` (R7 + Transactional Outbox) |
+| `paper_summaries` | `id, paper_id, owner_id, language, content_hash, overview, sections, outlook, model, input_tokens, output_tokens, truncated` | `UNIQUE (paper_id, language, content_hash)`(본문이 바뀌면 새 요약), `language IN ('ko','en','vi')`, 논문 영구 삭제 시 `CASCADE` |
+| `llm_usage_logs` | `id, user_id, paper_id, model, status, input_tokens, output_tokens, error_code` | 사용자별 일일 호출·토큰 한도 계산, 실패 원인 기록 |
 | `audit_logs` | `id, actor_id, action, target_type, target_id, before_state, after_state, reason` | `actor_id ON DELETE SET NULL` |
 
 ### 주요 REST API
@@ -142,6 +147,7 @@
 | `POST` | `/api/papers/:id/retry` | 소유자 | `FAILED` 상태 작업 재시도(`FAILED → PENDING`, R10) |
 | `POST` | `/api/papers/:id/enrich` | 소유자 | OpenAlex 인용 수·2년 평균 인용 및 CORE 학회 등급 자동 재조회(R2 소유권 검증) |
 | `GET` | `/api/papers/:id/pdf`, `/download` | 소유자 | PDF.js 인라인 스트림 및 다운로드(R2 소유권 검증) |
+| `GET`, `POST` | `/api/papers/:id/summary`, `/summary/stream` | 소유자 | 저장된 AI 요약 조회(AI 호출 없음), 요약 생성 및 SSE 실시간 전송 |
 | `DELETE` | `/api/papers/:id` | 소유자 | 소프트 삭제(휴지통 이동, 진행 중 작업 `CANCELED`) |
 | `GET`, `POST`, `DELETE` | `/api/papers/trash`, `/:id/restore`, `/:id/permanent` | 소유자 | 휴지통 목록, 복원(R1 재검증), 영구 삭제(쿼터 회수 + MinIO 삭제) |
 | `PUT`, `GET` | `/api/papers/:id/reading`, `/api/reading/history` | 소유자 | 읽기 상태·페이지·진행률 갱신 및 읽기 이력 조회 |
@@ -196,13 +202,34 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 - **시나리오 #4 (`C4`)**: 워커가 PDF 텍스트 추출(Phase 2)을 마친 뒤 커밋(Phase 3)하기 직전에 다시 `papers` 행을 `FOR UPDATE`로 잠그고 `deleted_at`을 재확인합니다. 처리 도중 삭제되었다면 `READY`로 승격하지 않고 `CANCELED` 처리합니다.
 - **시나리오 #7 (`C7`)**: `collectionService.js`는 해당 사용자의 모든 컬렉션 행을 항상 `ORDER BY id ASC FOR UPDATE` 고정 순서로 잠근 뒤 `WITH RECURSIVE` CTE로 조상을 검사하므로, `A→B`와 `B→A` 동시 요청이 교착 없이 직렬화되어 한쪽은 `409 COLLECTION_CYCLE`로 거절됩니다.
 
+#### 4) AI 요약의 안정성과 신뢰성 (`summaryService.js`, `sectionParser.js`)
+외부 AI는 느리거나, 실패하거나, 사실이 아닌 내용을 만들 수 있다고 가정하고 설계했습니다.
+
+| 위험 | 대응 | 검증 |
+|---|---|---|
+| 같은 요약을 반복 생성해 비용 발생 | 논문·언어·본문 해시 단위로 DB에 저장, 동시 요청은 하나로 합침 | `T12` |
+| 사용량 폭증 | 사용자별 일일 20회·30만 토큰 한도, `429` 발생 시 일정 시간 호출 중단 | `T12` |
+| AI 서버 과부하(`503`)·연결 끊김 | 1회 재시도 후 예비 모델로 전환, 모두 실패하면 원문 추출 개요와 안내 표시 | `T12, T13` |
+| 출력이 길이 제한에서 잘림 | 완성된 섹션만 살리고 잘렸음을 표시 | `T13` |
+| AI가 없는 한계점·향후 연구를 만들어 냄 | 항목마다 원문 인용문을 요구하고, 서버가 논문 본문과 대조해 없는 인용은 제외. "논문에 없음"과 "확인 불가"를 구분해 표시 | `U13, T13` |
+| 사용자가 진행 상태를 모름 | 완료 섹션 수와 경과 시간 표시, 45초간 응답이 없으면 오류와 재시도 버튼 표시 | 브라우저 확인 |
+
 ### 기술 선택과 이유
 | 선택 | 이유 |
 |---|---|
 | **PostgreSQL 16** | `SELECT FOR UPDATE` 행 잠금, 부분 유일 인덱스, `CHECK` 제약, `WITH RECURSIVE`, `tsvector` + GIN 전문 검색을 단일 DB 엔진에서 정합하게 지원합니다. |
 | **워커 PDF 파서로 `pdfjs-dist`** | 프론트엔드 PDF 뷰어와 동일한 Mozilla 엔진을 Node.js 워커에서도 `isEvalSupported: false`로 실행하여, Python 이중 런타임·네이티브 컴파일 의존성을 없애고 Windows·Linux Docker 이식성을 확보했습니다. |
 | **장애 주입 스위치 (`FAULT_INJECT`)** | `FAIL_AFTER_MINIO_UPLOAD`, `FAIL_AFTER_MINIO_NO_COMPENSATE`, `FAIL_BEFORE_REDIS_ENQUEUE`, `FAIL_WORKER_ONCE` 및 `WORKER_TEST_DELAY_MS`로 보상·Outbox 복구·재시도·정합성 조정이 실제 동작함을 테스트로 증명합니다. |
+| **Gemini `3.5-flash-lite` + 예비 `3.1-flash-lite`** | 개발 중 직접 측정한 결과 첫 내용은 약 1–4초, 전체는 약 4–10초에 표시되었습니다. 처음 고려한 예비 모델 `3.6-flash`는 짧은 질문에도 약 18–88초가 걸려 교체했습니다. |
 | **동일 출처 nginx 배포** | 화면과 `/api`, `/api-docs`를 하나의 출처로 묶어 배포 환경에서 CORS 오류나 `localhost` 하드코딩 문제를 원천 차단합니다. |
+
+### 재사용 범위와 새로 만든 부분
+| 구분 | 내용 |
+|---|---|
+| **수업에서 배운 개념 적용** | JWT 로그인과 접근 제어, 서버의 소유권 검사, 통일된 오류 응답, Swagger 문서, Docker 배포 |
+| **기존 실습·과제 코드와의 관계** | 파일 단위로 복사한 코드는 없습니다. 이전 실습·과제 폴더와 코드를 줄 단위로 비교한 결과, 겹치는 줄은 `import` 문이나 `created_at` 칼럼 정의처럼 일반적인 구문이었습니다. |
+| **새로 만든 부분** | 논문·버전·컬렉션·노트 데이터 모델, 업무 규칙 R1~R10, PDF 처리 워커와 Outbox 복구, PDF 뷰어, 학술 지표 보강, AI 요약 |
+| **외부 라이브러리** | Express, Vue, BullMQ, PDF.js 등은 패키지로 사용했으며 목록은 각 `package.json`에 있습니다. |
 
 ### 정해 둔 정책 (Q1~Q7)
 | 번호 | 모호했던 지점 | 결정한 정책 |
@@ -224,12 +251,18 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
    `db:reset`으로 PostgreSQL 시퀀스를 초기화한 뒤 E2E를 재실행했을 때, 새 논문이 이전 실행과 동일한 `jobId`(`process-paper-7-v6`)를 부여받아 Redis 완료 이력 때문에 워커가 작업을 건너뛰는 현상을 발견했습니다. `resetDatabase()` 실행 시 Redis BullMQ 큐도 함께 초기화(`obliterate`)하도록 수정했습니다.
 4. **DB `PENDING` 커밋과 Redis 큐 등록 사이의 장애 복구 보완**  
    설계 검토 과정에서 DB에 `PENDING`이 커밋된 직후 Redis 큐 등록 전 프로세스가 종료되면 작업이 고착될 수 있는 경계 조건을 확인하고, `processing_jobs` 테이블을 활용한 **Transactional Outbox Relay**(`relayPendingOutboxJobs`)와 장애 주입 테스트 `C8`을 구현해 해결했습니다.
+5. **AI 요약 카드의 내용이 가려지는 문제**  
+   배포 화면에서 요약의 각 섹션이 세로로 줄어들어 첫 줄만 보였습니다. DB에는 요약이 모두 저장되어 있어 화면 문제임을 확인했고, 카드에 `flex-shrink: 0`을 적용해 해결했습니다.
+6. **PDF 줄바꿈이 사라져 목차를 찾지 못한 문제**  
+   텍스트를 추출할 때 줄바꿈을 모두 공백으로 바꾸어 "1 Introduction" 같은 제목을 구분할 수 없었습니다. 줄바꿈을 보존하도록 고친 뒤 arXiv 논문 3편으로 확인했습니다.
+7. **실제 인용문을 잘못 제외한 문제**  
+   ResNet 논문에서 한 문장 중간에 표가 끼어들어, 실제로 있는 인용문이 검증에서 탈락했습니다. 표나 쪽 나눔으로 나뉜 문장은 허용하되 단어가 바뀐 인용은 계속 거절하도록 고치고 `U13`에 회귀 테스트를 추가했습니다.
 
 ---
 
 ## 04. 검증 결과
 
-### 자동 테스트 (실제 PostgreSQL 16 + Redis 7 + MinIO 연동 — 26 / 26 PASS)
+### 자동 테스트 (실제 PostgreSQL 16 + Redis 7 + MinIO 연동 — 34 / 34 PASS)
 `backend` 폴더에서 `npm test`로 실행하며, 원본 출력은 [`docs/evidence/test-output.txt`](./evidence/test-output.txt)에 저장했습니다.
 
 | 번호 | 검증 규칙 | 준비 상태 | 수행 동작 | 예상 결과 | 결과 |
@@ -241,6 +274,12 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **U5** | R4/워커 | 2쪽 PDF | `pdfjs-dist` 텍스트·메타 추출 및 UTF-8 파일명 복원 | `pageCount=2`, 본문·제목·저자·한글/베트남어 파일명 정상 복원 | **PASS** |
 | **U6** | 학술 지표/CORE | 없음 | CORE `A*/A/B/C` 학회·저널, arXiv 프리프린트, 미확인 학회 분류 | 공식 등급 매핑, 프리프린트·미확인 학회는 `null`(임의 생성 금지) | **PASS** |
 | **U7** | 학술 지표/ID | PDF 본문 텍스트 | 본문 DOI·arXiv 정규식 추출 및 제목 유사도 가드 | DOI/arXiv 정규화 추출, 무관 제목 유사도 `< 0.3` 차단 | **PASS** |
+| **U8** | AI 요약 | 머리글·표·참고문헌이 섞인 본문 | 본문 정리 | 반복 머리글·참고문헌 제거, 길이 제한 준수 | **PASS** |
+| **U9** | AI 요약 | 정상·비정상 AI 응답 | JSON 해석, AI 없는 개요 생성 | 정상만 통과, 원문 섹션 추출 | **PASS** |
+| **U10** | AI 요약 | 일부만 도착한 JSON | 실시간 해석 | 완성된 섹션만 표시 | **PASS** |
+| **U11** | AI 요약 | 한국어 논문 본문 | "참 고 문 헌" 제거 | 참고문헌만 제거, 본문 유지 | **PASS** |
+| **U12** | AI 요약 | 그림 라벨이 섞인 본문 | 목차 인식 | 그림 라벨 제외, 결론 유지 | **PASS** |
+| **U13** | AI 신뢰성 | 실제 인용·거짓 인용 | 인용문을 원문과 대조 | 실제 인용만 통과, 단어를 바꾼 인용 거절 | **PASS** |
 | **T1** | 인증 | 빈 DB | `/api/health`, 중복 가입, 오비밀번호, 프로필 수정 | `200`, `409 DUPLICATE_EMAIL`, `401`, `200` | **PASS** |
 | **T2** | R2 | Alice/Bob/Admin | 비로그인, 타인 논문 조회/수정/삭제/노트, 일반 유저 관리자 API | `401`, 타인 전부 `403 FORBIDDEN`, Admin `200` | **PASS** |
 | **T3** | R1 | Alice 논문 1건 | 동일 DOI/arXiv 재등록(Alice vs Bob) | Alice `409 DUPLICATE_PAPER`, Bob `201` | **PASS** |
@@ -252,6 +291,8 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **T9** | R9/R3 | `READY` 논문 | 소프트 삭제 → 검색 → 휴지통 → 복원 → 영구 삭제 | 검색 제외, 복원 성공, MinIO 삭제 및 쿼터 원복 | **PASS** |
 | **T10** | R10 | `READY` v1 논문 | `READY` 재시도, v2 업로드, 읽기 이력, 인용, 대시보드 | `409`, `v2` 승격, 진행률 100%, 인용·대시보드 일치 | **PASS** |
 | **T11** | 학술 지표/R2/장애 격리 | 모의 OpenAlex 서버 + 워커 | PDF 본문 DOI 자동 보강, `/enrich`(소유자 vs Bob), `venueRank=A*` 필터·인용/IF 정렬, OpenAlex `503` 장애 주입 | 인용 수·2yr-IF·`A*` 자동 저장, Bob `403`, 필터·정렬 일치, `503` 장애 시에도 PDF 정상 `READY` | **PASS** |
+| **T12** | AI 요약/R2 | 모의 Gemini 서버 | 생성·재조회·동시 요청, Bob 접근, `429`, 일일 한도 초과 | 캐시 재사용, 동시 요청 1회 호출, Bob `403`, 예비 모델 전환, 개요로 대체 | **PASS** |
+| **T13** | AI 장애 | 모의 Gemini 서버 | 잘린 출력, 잘못된 API 키, 전송 중 끊김 | 완성된 섹션 보존, 인증 오류 안내, 재시도 성공 | **PASS** |
 | **C1** | R1 (#1) | 빈 라이브러리 | 동일 PDF 2건 동시 업로드(`Promise.all`) | 1건 `201`, 1건 `409 DUPLICATE_PAPER`, DB 1건 | **PASS** |
 | **C2** | R3 (#2) | 1.5배 잔여 쿼터 | 서로 다른 PDF 2건 동시 업로드 | `FOR UPDATE` 직렬화: 1건 `201`, 1건 `409 QUOTA_EXCEEDED` | **PASS** |
 | **C3** | R6 (#3) | `v1` 연구 노트 | 두 기기에서 동시 `version=1` 수정 | 1건 `200(v2)`, 1건 `409 VERSION_CONFLICT` | **PASS** |
@@ -262,14 +303,16 @@ PostgreSQL, MinIO, Redis는 하나의 분산 트랜잭션을 공유하지 않습
 | **C8** | Outbox 복구 | Redis 전 실패 주입 | DB `PENDING` 커밋 직후 강제 실패 → Redis 미등록 확인 → `reconcile` Outbox Relay 실행 | Outbox Relay가 Redis 재등록 → 워커가 `READY` 완료 | **PASS** |
 
 ```text
-tests 26 | pass 26 | fail 0 | duration_ms 16349.0
+tests 35 | pass 35 | fail 0 | duration_ms 16367.2
 ```
+
+실행 도구는 부하 테스트 파일도 1건으로 세므로 출력에는 35건으로 표시됩니다. AI 테스트(`T12`, `T13`)는 장애를 정확히 재현하기 위해 모의 Gemini 서버를 사용하고, 실제 AI 동작은 아래 화면 검증에서 따로 확인했습니다.
 
 ### 기본 부하 테스트 (`backend/test/load.test.js`)
 실제 PostgreSQL + Redis + MinIO 환경에서 20개 동시 워커로 검색·정렬·대시보드·컬렉션·태그 API 200건을 실행한 결과([`docs/evidence/load-test-output.txt`](./evidence/load-test-output.txt)):
 - **실패 건수 / 오류율**: `0건 / 0.00%`
-- **처리량**: **`205.5 req/s`** (총 소요 `0.97s`)
-- **응답 시간**: **`p50 = 81.1 ms`**, **`p95 = 231.6 ms`**, **`p99 = 262.1 ms`**
+- **처리량**: **`294.4 req/s`** (총 소요 `0.68s`)
+- **응답 시간**: **`p50 = 59.1 ms`**, **`p95 = 154.1 ms`**, **`p99 = 175.5 ms`**
 
 ### 실제 브라우저 화면 검증 (Playwright + Chrome, 10 / 10 PASS)
 재현 스크립트 `node tools/run-e2e.mjs`로 실제 Chrome 브라우저에서 전 과정을 실행하고 촬영했습니다([`docs/evidence/e2e-output.txt`](./evidence/e2e-output.txt)).
@@ -284,7 +327,7 @@ tests 26 | pass 26 | fail 0 | duration_ms 16349.0
 **(3) 대시보드.** 전체 논문·읽기 상태별 통계, 스토리지 쿼터 사용률, 컬렉션별 분포, 14일 읽기 활동, 최근 추가/읽은 논문을 한눈에 확인합니다.
 
 ![(4) 브라우저 내장 PDF.js 뷰어](./evidence/04-pdf-viewer.png)
-**(4) 브라우저 내장 PDF.js 뷰어.** MinIO에서 스트리밍한 PDF를 캔버스로 렌더링하고 페이지 이동 시 읽기 진행률을 자동 저장합니다.
+**(4) 브라우저 내장 PDF.js 뷰어와 AI 요약.** 왼쪽은 MinIO에서 스트리밍한 PDF 원문이며 페이지 이동 시 읽기 진행률을 자동 저장합니다. 오른쪽은 목차별 AI 요약입니다.
 
 ![(5) 중복 PDF 업로드 차단 R1](./evidence/05-duplicate-upload-r1.png)
 **(5) 중복 논문 차단, 규칙 R1.** PDF 업로드 후 워커가 본문을 FTS 인덱싱하여 검색에 노출된 뒤, 같은 PDF를 다시 올리자 `[DUPLICATE_PAPER]` 오류와 함께 거절되었습니다.
@@ -303,6 +346,15 @@ tests 26 | pass 26 | fail 0 | duration_ms 16349.0
 
 ![(10) OpenAPI 3.0 Swagger UI](./evidence/10-swagger-api-docs.png)
 **(10) OpenAPI 3.0 API 문서.** `/api-docs`에서 전체 엔드포인트 스키마와 오류 코드를 확인하고 직접 호출할 수 있습니다.
+
+### 실제 AI 동작 확인
+실제 Gemini API로 arXiv 논문 "Deep Residual Learning for Image Recognition"을 요약한 화면입니다. 위의 자동 화면 검증 10건과 별도로 확인했습니다.
+
+![(11) AI 요약 생성 중](./evidence/11-ai-summary-progress.png)
+**(11) AI 요약 생성 중.** 왼쪽 원문을 보면서 오른쪽에서 완료된 섹션 수와 경과 시간을 확인할 수 있습니다.
+
+![(12) 한계점과 향후 연구](./evidence/12-ai-limitations-future-work.png)
+**(12) 한계점과 향후 연구.** 각 항목 아래에 서버가 원문과 대조한 인용문을 함께 표시합니다.
 
 ### 배포 환경 확인 (JCloud 외부 네트워크 검증)
 JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 스택을 배포한 뒤, 서버 내부 `localhost`가 아니라 **외부 네트워크**에서 `node tools/verify-deploy.mjs http://s.jedutools.io:23104`로 다음 항목을 직접 확인했습니다(원본 로그: [`docs/evidence/deploy-verify-output.txt`](./evidence/deploy-verify-output.txt)). 검증용으로 업로드한 테스트 논문은 확인 직후 영구 삭제하여 배포 데이터를 깨끗하게 유지했습니다.
@@ -324,7 +376,9 @@ JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 �
 
 - **진행 형태**: 개인 프로젝트로 요구사항 분석, 아키텍처·DB 설계, 백엔드/워커/프론트엔드 구현, 테스트 자동화 및 문서화 전 과정을 수행했습니다.
 - **AI 활용 및 검증 원칙**: 설계 초안, 코드 작성, 테스트 케이스 보강에 AI 도구를 활용했으나, 생성된 모든 코드와 설정은 실제 PostgreSQL 16·Redis 7·MinIO·Chrome 브라우저에서 직접 실행해 검증했습니다. 실행 및 검토 중 드러난 4가지 실제 결함(MinIO Docker Hub 이미지 중단, `.tabs` Flexbox 세로 축소 버그, `db:reset` 시 Redis BullMQ `jobId` 잔존 문제, DB `PENDING` 커밋 후 Redis 큐 등록 누락 복구)은 직접 원인을 규명하고 수정·재검증했습니다.
-- **참고 자료**: 웹서비스설계 강의자료 및 이전 과제(`report.pdf`), PostgreSQL 16 공식 문서(트랜잭션, `FOR UPDATE`, `tsvector`, `WITH RECURSIVE`), Express 5 / Vue 3 / BullMQ / PDF.js / Playwright 공식 문서, Crossref REST API 및 arXiv Atom API 명세.
+- **AI 활용 기록 (AI 요약 기능)**: Claude Code를 사용해 AI 요약 코드의 오류 수정, 테스트 작성, 서버 배포와 이 보고서의 갱신을 진행했습니다. 예를 들어 AI가 작성한 인용문 검증 코드가 표로 나뉜 실제 문장까지 제외하는 것을 ResNet 논문으로 발견해 수정했고, 실제 인용과 단어를 바꾼 인용을 모두 넣은 `U13`으로 결과를 확인했습니다.
+- **서비스에서 사용하는 AI**: 논문 요약은 Google Gemini API가 생성합니다. 요약은 참고용이며 정확한 내용은 원문에서 확인해야 합니다.
+- **참고 자료**: 웹서비스설계 강의자료 및 이전 과제(`report.pdf`), PostgreSQL 16 공식 문서(트랜잭션, `FOR UPDATE`, `tsvector`, `WITH RECURSIVE`), Express 5 / Vue 3 / BullMQ / PDF.js / Playwright 공식 문서, Crossref REST API, arXiv Atom API 및 Google Gemini API 문서.
 
 ---
 
@@ -338,7 +392,9 @@ JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 �
 | **PostgreSQL ↔ MinIO ↔ Redis 비원자성** | 분산 2PC 트랜잭션 미지원 (보상 + Outbox Relay + 사후 정합성 조정으로 결과적 일관성 보장) | 프로세스 강제 종료 시 고아 객체·미등록 작업은 주기적 Relay(30초)/Reconciler(15분) 실행 시점까지 일시 잔존 |
 | **스캔 이미지 PDF OCR** | 텍스트 레이어 추출만 지원 | Tesseract OCR 전용 BullMQ 워커 큐 추가 |
 | **HTTPS(로컬/IP 배포)** | 도메인·인증서 없는 환경에서는 HTTP 제공 | JCloud 도메인 연결 시 nginx + Let's Encrypt TLS 적용 |
-| **AI 연구 보조 기능** | 1차 버전에서는 핵심 웹서비스 안정화에 집중 | `pgvector` 시맨틱 검색, 로컬 LLM 요약·한계점 추출, 인용 그래프, PaperAgent 연동 |
+| **AI 요약의 정확성** | 인용문이 원문에 있는지는 확인하지만, AI의 해석이 맞는지까지 보장하지는 못함. 특히 한계점은 실행할 때마다 선택이 조금 다를 수 있음 | 사용자가 항목을 수정하거나 신고하는 기능 추가 |
+| **외부 AI 의존** | Gemini 과부하 시 10–20초 이상 걸릴 수 있으며, 12만 자를 넘는 논문은 중간 일부를 생략하고 화면에 표시 | 긴 논문 분할 요약, 요약 작업의 백그라운드 큐 처리 |
+| **시맨틱 검색·인용 그래프** | 미구현 | `pgvector` 시맨틱 검색, 인용 그래프 시각화 |
 
 ---
 
@@ -348,6 +404,7 @@ JCloud Ubuntu 24.04 서버(`http://s.jedutools.io:23104`)에 7개 컨테이너 �
 ```bash
 docker compose up -d --wait postgres redis minio
 cp backend/.env.example backend/.env    # JWT_SECRET을 32자 이상 난수로 설정
+                                        # AI 요약 사용 시 GEMINI_API_KEY 입력
 cd backend && npm install && npm run db:reset
 npm start                               # API: http://127.0.0.1:8000, 문서: /api-docs
 # 새 터미널:
@@ -358,7 +415,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ### 2) 전체 자동 검증 재현
 ```bash
-# 단위(7) + 통합(11) + 동시성/장애 주입/Outbox(8) = 26건
+# 단위(13) + 통합(13) + 동시성/장애 주입/Outbox(8) = 34건
+# 주의: 테스트는 backend/.env의 DB와 버킷을 초기화하므로 별도 DB에서 실행
 cd backend && npm test
 
 # 기본 부하 테스트 (200 req, concurrency 20)
